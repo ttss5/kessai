@@ -86,6 +86,7 @@ textarea.in{min-height:88px;resize:vertical}
   background:var(--bg);border-top:1px solid var(--line)}
 .btn{flex:1;min-height:56px;border-radius:var(--radius);border:2px solid var(--line);background:var(--surface);font-size:17px;font-weight:600;padding:0 10px}
 .bar .btn{white-space:nowrap;font-size:16px;padding:0 4px}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none;color:inherit}
 .btn.main,.btn[aria-current="page"]{background:var(--text);color:var(--bg);border-color:var(--text)}
 .btn.danger{color:#b3261e;border-color:currentColor;background:transparent}
 @media (prefers-color-scheme: dark){.btn.danger{color:#f2b8b5}}
@@ -124,6 +125,8 @@ const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
 const KINDS = ["card", "phone", "app"];
 const SCOPES = ["どこでも", "ルールのある店だけ"];
 const LIMIT = { 払い方: 300, 店: 3000, ルール: 30000, ポイント: 100 };
+/* 決済アプリを開くためのリンク。アプリ専用の「名前://」だけを通す（http・javascript・data などは通さない） */
+const okLaunch = v => typeof v === "string" && /^[a-z][a-z0-9.+-]{1,30}:\/\/[A-Za-z0-9\/._?=&%-]{0,120}$/.test(v) && !/^(https?|file|ftp|wss?|blob|about|chrome|content|intent|javascript|data|vbscript):/i.test(v);
 const yen = v => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 && n <= 100000000 ? n : 0; };
 const str = (v, max) => (v == null ? "" : String(v)).slice(0, max);
 const pct = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
@@ -139,7 +142,8 @@ function sanitize(raw, shared = false){
   const fresh = id => okId(id) && !seen.has(id) && (seen.add(id), true);
   const 払い方 = arr("払い方").filter(o => o && fresh(o.id)).map(o => ({
     id: o.id, 出所: src(o), 名前: str(o.名前, 80) || "（無題）", 種類: KINDS.includes(o.種類) ? o.種類 : "card",
-    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), ポイントid: okId(o.ポイントid) ? o.ポイントid : "", 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
+    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), ポイントid: okId(o.ポイントid) ? o.ポイントid : "",
+    起動: okLaunch(o.起動) ? o.起動 : "", 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const 店 = arr("店").filter(o => o && fresh(o.id)).map(o => ({
     id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", よみ: str(o.よみ, 80), 分類: str(o.分類, 30),
     色: /^#[0-9a-fA-F]{6}$/.test(o.色 || "") ? o.色 : "", 字: [...str(o.字, 8)].slice(0, 2).join(""), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
@@ -562,7 +566,7 @@ function vStores(){
     } else out.push(...list.map(tile));
     if (cat === FAV && !list.length) out.push(el("p", { class: "note sec" }, "お気に入りはまだありません。店を開いて「☆ お気に入りに入れる」を押すと、ここに並びます。"));
     out.push(el("button", { class: "tile add", type: "button", onclick: () => go({ v: "storeEdit", id: null }) }, "＋ 店を追加"));
-    grid.replaceChildren(...out);
+    show(grid, ...out);
   }
   show($app, search,
     el("div", { class: "chips" }, cats.map(c => el("button", { class: "chip", type: "button", "aria-pressed": String(c === cat),
@@ -598,7 +602,7 @@ function vCampaigns(){
 function ruleFacts(r){
   return el("dl", null,
     r.記載なし && [el("dt", null, "確かさ"), el("dd", null, "公式ページに記載なし。確実に言える低いほうの率を入れています。")],
-    (r.最低金額 || r.上限円) && [el("dt", null, "金額の条件"), el("dd", null, [r.最低金額 && `${r.最低金額.toLocaleString()}円以上の支払いが対象`, r.上限円 && `戻るのは${r.上限円.toLocaleString()}円分まで`].filter(Boolean).join("／"))],
+    !!(r.最低金額 || r.上限円) && [el("dt", null, "金額の条件"), el("dd", null, [r.最低金額 && `${r.最低金額.toLocaleString()}円以上の支払いが対象`, r.上限円 && `戻るのは${r.上限円.toLocaleString()}円分まで`].filter(Boolean).join("／"))],
     r.条件 && [el("dt", null, "条件"), el("dd", null, r.条件)], r.注意 && [el("dt", null, "注意"), el("dd", null, r.注意)],
     period(r) && [el("dt", null, "期間"), el("dd", null, period(r))],
     [el("dt", null, "確認日"), el("dd", null, r.確認日 || "未入力")]);
@@ -629,6 +633,7 @@ function vStore(){
         el("div", { class: "lbl" }, icon(top.払い方.種類), KIND_NAME[top.払い方.種類]),
         el("div", { class: "how" }, top.払い方.名前),
         el("div", { class: "rate" }, "還元 " + fmtRes(top))));
+      if (okLaunch(top.払い方.起動)) kids.push(el("div", { class: "stack" }, el("a", { class: "btn main", href: top.払い方.起動, rel: "noopener" }, "アプリを開いて払う")));
       const cmp = compareKinds(res);
       if (cmp) kids.push(el("div", { class: "box" }, cmp.文));
       top.旗.filter(f => f.種 !== "ルールなし" && f.種 !== "記載なし").forEach(f => kids.push(el("div", { class: "box" }, f.文)));
@@ -643,7 +648,7 @@ function vStore(){
         el("span", { class: "main" }, el("div", { class: "t" }, r.払い方.名前),
           el("div", { class: "s" }, [r.理由, ...r.旗.map(f => f.文), ...r.適用.map(x => x.注意)].filter(Boolean).join("／"))),
         el("span", { class: "rate" }, r.使える ? fmtRes(r) : "×"))));
-    body.replaceChildren(...kids);
+    show(body, ...kids);
   }
   show($app, el("h2", null, shopIcon(s), " ", s.店名, s.分類 ? `（${s.分類}）` : ""), amt, body,
     el("div", { class: "stack" }, star), s.メモ ? el("h3", null, "メモ") : null, s.メモ ? el("p", null, s.メモ) : null);
