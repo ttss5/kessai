@@ -13,11 +13,19 @@
   },
   {
    "id": "jcb-qp",
-   "名前": "JCBゴールド（Google Pay・QUICPay）",
+   "名前": "JCBゴールド（Google Pay・QUICPayで払う）",
    "種類": "phone",
    "範囲": "どこでも",
    "基本還元": 0.5,
-   "メモ": ""
+   "メモ": "レジで「QUICPayで」と伝える払い方。JCBのGoogle PayはQUICPayとタッチ決済の2通りがある（公式： https://www.jcb.co.jp/mb-payment/google-pay/index.html ）"
+  },
+  {
+   "id": "jcb-gtouch",
+   "名前": "JCBゴールド（Google Pay・タッチ決済で払う）",
+   "種類": "phone",
+   "範囲": "どこでも",
+   "基本還元": 0.5,
+   "メモ": "レジで「クレジットで」「タッチ決済で」と伝える払い方。2024-09-06から対応（公式： https://www.jcb.co.jp/mb-payment/google-pay/index.html ）"
   },
   {
    "id": "sbux",
@@ -69,7 +77,8 @@
    "開始日": "2023-04-03",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000007"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000007",
+   "記載なし": false
   },
   {
    "id": "r2",
@@ -85,7 +94,8 @@
    "開始日": "",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000007"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000007",
+   "記載なし": true
   },
   {
    "id": "r3",
@@ -101,7 +111,8 @@
    "開始日": "2026-01-13",
    "終了日": "2027-01-12",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000014"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000014",
+   "記載なし": false
   },
   {
    "id": "r4",
@@ -117,7 +128,8 @@
    "開始日": "",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://www.jcb.co.jp/promotion/j-point/"
+   "公式URL": "https://www.jcb.co.jp/promotion/j-point/",
+   "記載なし": false
   },
   {
    "id": "r5",
@@ -133,7 +145,8 @@
    "開始日": "",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://www.jcb.co.jp/promotion/j-point/"
+   "公式URL": "https://www.jcb.co.jp/promotion/j-point/",
+   "記載なし": false
   },
   {
    "id": "r6",
@@ -149,7 +162,8 @@
    "開始日": "2026-04-16",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000450"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000450",
+   "記載なし": false
   },
   {
    "id": "r7",
@@ -165,7 +179,8 @@
    "開始日": "",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000450"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000450",
+   "記載なし": false
   },
   {
    "id": "r8",
@@ -181,7 +196,8 @@
    "開始日": "2021-10-01",
    "終了日": "",
    "確認日": "2026-12-27",
-   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000005"
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000005",
+   "記載なし": false
   },
   {
    "id": "r9",
@@ -197,7 +213,77 @@
    "開始日": "",
    "終了日": "",
    "確認日": "2026-12-27",
+   "公式URL": "",
+   "記載なし": false
+  },
+  {
+   "id": "r10",
+   "店id": "seven",
+   "払い方id": "jcb-gtouch",
+   "名前": "基本還元（3倍の対象かは記載なし）",
+   "加算": false,
+   "使えない": false,
+   "還元率": 0.5,
+   "要登録": false,
+   "記載なし": true,
+   "条件": "",
+   "注意": "Google Payのタッチ決済が3倍の対象かは公式ページに記載なし。確実な基本還元で計算。",
+   "開始日": "",
+   "終了日": "",
+   "確認日": "2026-12-27",
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000007"
+  },
+  {
+   "id": "r11",
+   "店id": "sukiya",
+   "払い方id": "jcb-gtouch",
+   "名前": "基本還元（20倍の対象かは記載なし）",
+   "加算": false,
+   "使えない": false,
+   "還元率": 0.5,
+   "要登録": false,
+   "記載なし": true,
+   "条件": "",
+   "注意": "公式ページが対象外と書いているのはQUICPay（Apple Pay・Google Pay含む）。タッチ決済のGoogle Payが20倍の対象かは記載なし。確実な基本還元で計算。",
+   "開始日": "",
+   "終了日": "",
+   "確認日": "2026-12-27",
+   "公式URL": "https://j-pointpartner.jcb.co.jp/shop/000450"
+  },
+  {
+   "id": "r12",
+   "店id": "sbux-s",
+   "払い方id": "jcb-gtouch",
+   "名前": "基本還元（店頭は倍付け対象外）",
+   "加算": false,
+   "使えない": false,
+   "還元率": 0.5,
+   "要登録": false,
+   "記載なし": false,
+   "条件": "",
+   "注意": "店舗でのご利用分は倍付けの対象外（公式に記載）。",
+   "開始日": "",
+   "終了日": "",
+   "確認日": "2026-12-27",
+   "公式URL": "https://www.jcb.co.jp/promotion/j-point/"
+  },
+  {
+   "id": "r13",
+   "店id": "amazon",
+   "払い方id": "jcb-gtouch",
+   "名前": "ネット通販では使わない",
+   "加算": false,
+   "使えない": true,
+   "還元率": 0,
+   "要登録": false,
+   "記載なし": false,
+   "条件": "",
+   "注意": "ネット通販では使わない。",
+   "開始日": "",
+   "終了日": "",
+   "確認日": "2026-12-27",
    "公式URL": ""
   }
- ]
+ ],
+ "普段": "phone"
 }

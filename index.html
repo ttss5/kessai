@@ -137,12 +137,15 @@ function sanitize(raw, shared = false){
   const ルール = arr("ルール").filter(o => o && fresh(o.id) && sIds.has(o.店id) && mIds.has(o.払い方id)).map(o => ({
     id: o.id, 出所: src(o), 店id: o.店id, 払い方id: o.払い方id, 名前: str(o.名前, 60),
     使えない: o.使えない === true, 加算: o.加算 === true, 還元率: pct(o.還元率),
-    要登録: o.要登録 === true, 登録済み: !shared && o.登録済み === true, 無視: !shared && o.無視 === true,
+    要登録: o.要登録 === true, 登録済み: !shared && o.登録済み === true, 無視: !shared && o.無視 === true, 記載なし: o.記載なし === true,
     条件: str(o.条件, 1000), 注意: str(o.注意, 1000),
     開始日: isDate(o.開始日) ? o.開始日 : "", 終了日: isDate(o.終了日) ? o.終了日 : "",
     確認日: isDate(o.確認日) ? o.確認日 : "", 公式URL: safeUrl(str(o.公式URL, 500)) }));
   const t = raw.台帳 && typeof raw.台帳 === "object" ? raw.台帳 : {};
-  return { 版: 3, 払い方, 店, ルール, 台帳: { 更新日: isDate(t.更新日) ? t.更新日 : "", 取得: str(t.取得, 30) } };
+  const g = raw.設定 && typeof raw.設定 === "object" ? raw.設定 : {};
+  return { 版: 3, 払い方, 店, ルール,
+    台帳: { 更新日: isDate(t.更新日) ? t.更新日 : "", 取得: str(t.取得, 30), 普段: KINDS.includes(t.普段) ? t.普段 : "" },
+    設定: { 普段: [...KINDS, "none"].includes(g.普段) ? g.普段 : "" } };   // 普段：ふだんの払い方（空なら台帳のおすすめに従う）
 }
 
 /* 台帳を取りこむ。共有分は台帳どおりに入れかえ、自分の状態（持っているか・登録済み・無視）と自分で足した分は残す */
@@ -155,7 +158,7 @@ function mergeCatalog(db, cat){
     払い方: [...cat.払い方.map(m => ({ ...m, 出所: "共有", 有効: oldM.has(m.id) ? oldM.get(m.id).有効 : true })), ...own("払い方")],
     店: [...cat.店.map(s => ({ ...s, 出所: "共有" })), ...own("店")],
     ルール: [...cat.ルール.map(r => { const o = oldR.get(r.id); return { ...r, 出所: "共有", 登録済み: !!(o && o.登録済み), 無視: !!(o && o.無視) }; }), ...own("ルール")],
-    台帳: db.台帳 });
+    台帳: db.台帳, 設定: db.設定 });
 }
 
 /* カード番号らしき数字（13〜19けたでチェックディジットが合う）を見つける */
@@ -175,6 +178,8 @@ function looksLikeCardNumber(text){
         ・ふつうのルール … 今日有効なものの中で一番高い率を使う
         ・加算のルール   … 今日有効なものをすべて上乗せする
         ・要登録で未登録のルールは数えない（「登録すれば◯%」として知らせる）
+        ・同じ率なら「ふだんの払い方」（カード本体／スマホ／アプリ入金）を上にする
+        ・「記載なし」のルールは、公式に書かれていないので確実な低い率が入っている。その旨を知らせる
       返り値：{ 払い方, 使える, 率, 見込み率, 適用:[ルール], 旗:[{種,文}], 理由 } を得な順に
    ============================================================ */
 const STALE_DAYS = 30, SOON_DAYS = 14;
@@ -203,6 +208,7 @@ function judge(db, storeId, today = todayStr()){
     else { res.率 = now.率; res.適用 = now.適用; if (now.基本) res.理由 = "基本還元で計算"; }
     if (full && (!now || full.率 > now.率)) { res.見込み率 = full.率; flag("未登録", `未登録：登録すれば${fmtRate(full.率)}`); }
     for (const r of res.適用) {
+      if (r.記載なし) flag("記載なし", `公式に記載なし：確実な率で計算（${r.名前 || "ルール"}）`);
       if (!r.確認日 || daysBetween(r.確認日, today) >= STALE_DAYS)
         flag("要確認", r.確認日 ? `要確認：確認から${daysBetween(r.確認日, today)}日（${r.名前 || "ルール"}）` : "要確認：確認日なし");
       if (r.終了日 && daysBetween(today, r.終了日) <= SOON_DAYS) flag("まもなく終了", `まもなく終了：${r.終了日}まで（${r.名前 || "ルール"}）`);
@@ -216,7 +222,20 @@ function judge(db, storeId, today = todayStr()){
     return res;
   });
   const pot = r => r.見込み率 == null ? r.率 : r.見込み率;        // 同じ率なら、登録すれば伸びるほうを上に
-  return out.sort((a, b) => (b.使える - a.使える) || (b.率 - a.率) || (pot(b) - pot(a)) || (b.適用.length - a.適用.length) || (a.order - b.order));
+  const usual = usualKind(db), fav = r => r.払い方.種類 === usual ? 1 : 0;
+  return out.sort((a, b) => (b.使える - a.使える) || (b.率 - a.率) || (fav(b) - fav(a)) || (pot(b) - pot(a)) || (b.適用.length - a.適用.length) || (a.order - b.order));
+}
+function usualKind(db){ const u = db.設定.普段 || db.台帳.普段; return KINDS.includes(u) ? u : ""; }
+/* スマホ払いとカード本体をくらべた結論（店の画面に出す） */
+function compareKinds(res){
+  const best = k => res.find(r => r.使える && r.払い方.種類 === k);
+  const c = best("card"), p = best("phone");
+  if (!c || !p) return null;
+  const unsure = res.filter(r => r.使える && r.払い方.種類 === "phone" && r.旗.some(f => f.種 === "記載なし")).map(r => `「${r.払い方.名前}」`);
+  const tail = unsure.length ? `${unsure.join("と")}が特典の対象かは公式に記載がないため、低いほうの率で計算しています。` : "";
+  if (c.率 === p.率) return { 得: "", 文: `スマホでもカード本体でも同じ（${fmtRate(c.率)}）。${tail}` };
+  const hi = c.率 > p.率 ? c : p, lo = hi === c ? p : c, name = { card: "カード本体", phone: "スマホ" };
+  return { 得: hi.払い方.種類, 文: `${name[hi.払い方.種類]}のほうが得：${name[hi.払い方.種類]} ${fmtRate(hi.率)} ／ ${name[lo.払い方.種類]} ${fmtRate(lo.率)}（差 ${pct(hi.率 - lo.率)}%）。${hi === c ? tail : ""}` };
 }
 function fmtRate(n){ return "約" + (Math.round(n * 100) / 100) + "%"; }
 
@@ -278,7 +297,7 @@ async function syncCatalog(manual){
     const j = JSON.parse(text);
     if (!j || j.app !== "kessai-catalog") throw new Error("台帳の形式がちがいます");
     const next = mergeCatalog(db, sanitize(j, true));
-    next.台帳 = { 更新日: isDate(j.更新日) ? j.更新日 : "", 取得: new Date().toISOString() };
+    next.台帳 = { 更新日: isDate(j.更新日) ? j.更新日 : "", 取得: new Date().toISOString(), 普段: KINDS.includes(j.普段) ? j.普段 : "" };
     const body = d => JSON.stringify([d.払い方, d.店, d.ルール]);
     const changed = body(next) !== body(db);
     if (EDITING.includes(state.v)) return;
@@ -434,10 +453,11 @@ function vStores(){
       const res = judge(db, s.id, today), top = res.find(r => r.使える);
       const warn = (top && top.旗.find(f => f.種 !== "ルールなし"))
         || (res.some(r => r.見込み率 != null && (!top || r.見込み率 > top.率)) ? { 種: "未登録" } : null);
+      const usual = usualKind(db), other = top && usual && top.払い方.種類 !== usual && res.some(r => r.使える && r.払い方.種類 === usual);
       return el("button", { class: `tile ${top ? "k-" + top.払い方.種類 : ""} ${warn ? "warn" : ""}`, type: "button", onclick: () => go({ v: "store", id: s.id }) },
         el("span", { class: "nm" }, s.店名),
         el("span", { class: "mt" }, top ? [icon(top.払い方.種類), KIND_NAME[top.払い方.種類] + " " + fmtRate(top.率)] : "払い方なし",
-          warn ? el("span", { class: "badge" }, warn.種) : null));
+          other ? el("span", { class: "badge" }, "ふだんと違う") : warn ? el("span", { class: "badge" }, warn.種) : null));
     }), el("button", { class: "tile add", type: "button", onclick: () => go({ v: "storeEdit", id: null }) }, "＋ 店を追加"));
   }
   $app.replaceChildren(search,
@@ -473,6 +493,7 @@ function vCampaigns(){
 /* ルール1件の中身（読むだけの表示） */
 function ruleFacts(r){
   return el("dl", null,
+    r.記載なし && [el("dt", null, "確かさ"), el("dd", null, "公式ページに記載なし。確実に言える低いほうの率を入れています。")],
     r.条件 && [el("dt", null, "条件"), el("dd", null, r.条件)], r.注意 && [el("dt", null, "注意"), el("dd", null, r.注意)],
     period(r) && [el("dt", null, "期間"), el("dd", null, period(r))],
     [el("dt", null, "確認日"), el("dd", null, r.確認日 || "未入力")]);
@@ -491,7 +512,9 @@ function vStore(){
       el("div", { class: "lbl" }, icon(top.払い方.種類), KIND_NAME[top.払い方.種類]),
       el("div", { class: "how" }, top.払い方.名前),
       el("div", { class: "rate" }, "還元 " + fmtRate(top.率))));
-    top.旗.filter(f => f.種 !== "ルールなし").forEach(f => kids.push(el("div", { class: "box" }, f.文)));
+    const cmp = compareKinds(res);
+    if (cmp) kids.push(el("div", { class: "box" }, cmp.文));
+    top.旗.filter(f => f.種 !== "ルールなし" && f.種 !== "記載なし").forEach(f => kids.push(el("div", { class: "box" }, f.文)));
     better.forEach(b => kids.push(el("div", { class: "box" }, `登録すると「${b.払い方.名前}」が${fmtRate(b.見込み率)}になります`)));
     top.適用.forEach(r => kids.push(
       el("h3", null, `${r.名前 || "ルール"}（${r.加算 ? "＋" : ""}${fmtRate(r.還元率).slice(1)}）`), ruleFacts(r), ruleLink(r)));
@@ -637,6 +660,14 @@ function vSettings(){
     el("p", null, t.更新日 ? `台帳の更新日：${t.更新日}` : "台帳はまだ取りこまれていません"),
     el("p", { class: "note" }, [t.取得 && `最後に取りこんだ時刻：${new Date(t.取得).toLocaleString("ja-JP")}`, syncNote].filter(Boolean).join("／")),
     el("div", { class: "stack" }, btn("今すぐ台帳を更新", () => syncCatalog(true))));
+
+  // ふだんの払い方
+  const sel = el("select", { class: "in", onchange: () => { db.設定.普段 = sel.value; persist(); } },
+    [["", `台帳のおすすめに従う${db.台帳.普段 ? "（" + KIND_NAME[db.台帳.普段] + "）" : ""}`], ["phone", "スマホ（Google Pay など）"], ["card", "カード本体"], ["app", "アプリ入金"], ["none", "決めない"]]
+      .map(([v, t]) => el("option", { value: v }, t)));
+  sel.value = db.設定.普段;
+  kids.push(el("h3", null, "ふだんの払い方"), sel,
+    el("p", { class: "note" }, "還元が同じ店では、ここで選んだ払い方を1位に出します。ほかの払い方のほうが得な店は「ふだんと違う」と出ます。"));
 
   // 点検：見直しが必要な組み合わせ
   const todo = [];
