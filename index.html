@@ -92,8 +92,10 @@ textarea.in{min-height:88px;resize:vertical}
 .empty{color:var(--sub);text-align:center;padding:30px 0}
 .sec{grid-column:1/-1;margin:10px 0 0;font-size:15px;font-weight:700;color:var(--sub)}
 .tile .nm{display:flex;gap:8px;align-items:flex-start}
-.ico.shop{width:24px;height:24px;margin-top:2px;color:var(--k,var(--sub))}
-h2 .ico.shop{width:26px;height:26px;vertical-align:-4px;display:inline-flex;color:var(--sub)}
+.avatar{flex:0 0 auto;width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+  color:#fff;font-size:17px;font-weight:800;line-height:1}
+h2 .avatar{vertical-align:-8px;margin-right:4px}
+.tile .nm{align-items:center}
 </style>
 </head>
 <body>
@@ -139,7 +141,8 @@ function sanitize(raw, shared = false){
     id: o.id, 出所: src(o), 名前: str(o.名前, 80) || "（無題）", 種類: KINDS.includes(o.種類) ? o.種類 : "card",
     範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), ポイントid: okId(o.ポイントid) ? o.ポイントid : "", 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const 店 = arr("店").filter(o => o && fresh(o.id)).map(o => ({
-    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", よみ: str(o.よみ, 80), 分類: str(o.分類, 30), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
+    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", よみ: str(o.よみ, 80), 分類: str(o.分類, 30),
+    色: /^#[0-9a-fA-F]{6}$/.test(o.色 || "") ? o.色 : "", 字: [...str(o.字, 8)].slice(0, 2).join(""), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const mIds = new Set(払い方.map(m => m.id)), sIds = new Set(店.map(s => s.id));
   const ルール = arr("ルール").filter(o => o && fresh(o.id) && sIds.has(o.店id) && mIds.has(o.払い方id)).map(o => ({
     id: o.id, 出所: src(o), 店id: o.店id, 払い方id: o.払い方id, 名前: str(o.名前, 60),
@@ -495,23 +498,16 @@ function vRegister(){
 }
 
 /* ---- 店のならび：よみがな順（あ〜ん）、お気に入りは上、分類の絵 ---- */
-const SHOP_ICON = {
-  conv:  '<path d="M4 9.5 5.5 5h13L20 9.5M4 9.5V19h16V9.5M4 9.5c0 1.4 1.2 2.5 2.7 2.5s2.6-1.1 2.6-2.5c0 1.4 1.2 2.5 2.7 2.5s2.7-1.1 2.7-2.5c0 1.4 1.1 2.5 2.6 2.5S20 10.900 20 9.500M10 19v-4h4v4"/>',
-  cafe:  '<path d="M5 9h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9Zm11 1h1.500a2.500 2.500 0 0 1 0 5H16M8 3.500v2M11.500 3.500v2M4 21h13"/>',
-  food:  '<path d="M7 3v8M4.500 3v4.500a2.500 2.500 0 0 0 5 0V3M7 11v10M16.500 3c-1.700 1.200-2.500 3.300-2.500 6v3h3v9"/>',
-  cart:  '<path d="M3 4h2.500l2.200 10.500h9.800L19.500 7H6.500M9 19.500a1 1 0 1 0 0-.010M16.500 19.500a1 1 0 1 0 0-.010"/>',
-  basket:'<path d="M3.500 10h17l-1.700 9H5.200L3.500 10Zm4.500 0 3-5.500M16 10l-3-5.500M9.500 13.500v2.500M14.500 13.500v2.500"/>',
-  drug:  '<path d="M9.500 4h5v5.500H20v5h-5.500V20h-5v-5.500H4v-5h5.500V4Z"/>',
-  other: '<path d="M12 21s6.500-5.800 6.500-11a6.500 6.500 0 0 0-13 0c0 5.200 6.500 11 6.500 11Zm0-8.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z"/>'
-};
-function shopKind(c){
-  c = c || "";
-  return /コンビニ/.test(c) ? "conv" : /カフェ|喫茶/.test(c) ? "cafe" : /飲食|レストラン|グルメ|ファスト|外食/.test(c) ? "food"
-    : /通販|ネット|オンライン|EC/i.test(c) ? "cart" : /スーパー|食品/.test(c) ? "basket" : /ドラッグ|薬/.test(c) ? "drug" : "other";
-}
+/* 店の目じるし：色つきの丸に頭文字。色と字は台帳で指定でき、なければ店名から決める（毎回同じ色になる） */
 function shopIcon(s){
-  const e = el("span", { class: "ico shop", "aria-hidden": "true" });
-  e.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">${SHOP_ICON[shopKind(s.分類)]}</svg>`;  // 固定のSVGのみ
+  let color = s.色;
+  if (!color) { let h = 0; for (const c of s.店名) h = (h * 31 + c.codePointAt(0)) % 360; color = `hsl(${h} 45% 40%)`; }
+  const e = el("span", { class: "avatar", "aria-hidden": "true" }, s.字 || [...s.店名.trim()][0] || "?");
+  e.style.background = color;
+  if (s.色) {                                              // 明るい色の上では文字を黒に
+    const n = parseInt(s.色.slice(1), 16), lum = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+    e.style.color = lum > 150 ? "#1f2328" : "#fff";
+  }
   return e;
 }
 const kana = t => String(t || "").normalize("NFKC").replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));  // カタカナ→ひらがな
