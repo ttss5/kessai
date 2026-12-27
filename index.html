@@ -130,9 +130,9 @@ function sanitize(raw, shared = false){
   const fresh = id => okId(id) && !seen.has(id) && (seen.add(id), true);
   const 払い方 = arr("払い方").filter(o => o && fresh(o.id)).map(o => ({
     id: o.id, 出所: src(o), 名前: str(o.名前, 80) || "（無題）", 種類: KINDS.includes(o.種類) ? o.種類 : "card",
-    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500) }));
+    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const 店 = arr("店").filter(o => o && fresh(o.id)).map(o => ({
-    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", 分類: str(o.分類, 30), メモ: str(o.メモ, 500) }));
+    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", 分類: str(o.分類, 30), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const mIds = new Set(払い方.map(m => m.id)), sIds = new Set(店.map(s => s.id));
   const ルール = arr("ルール").filter(o => o && fresh(o.id) && sIds.has(o.店id) && mIds.has(o.払い方id)).map(o => ({
     id: o.id, 出所: src(o), 店id: o.店id, 払い方id: o.払い方id, 名前: str(o.名前, 60),
@@ -266,7 +266,7 @@ function readStored(){ try { return JSON.parse(localStorage.getItem(KEY)); } cat
    6. 台帳の取りこみ（オンライン更新）
       同じ置き場所の catalog.json を読むだけ。こちらからは何も送らない
    ============================================================ */
-const EDITING = ["storeEdit", "method", "rule"];
+const EDITING = ["storeEdit", "method", "rule", "register"];
 let syncNote = "", lastSync = 0;
 async function syncCatalog(manual){
   if (!db || EDITING.includes(state.v)) return;          // 入力中は入れかえない
@@ -317,7 +317,6 @@ function el(tag, attrs, ...kids){
 }
 const icon = kind => { const s = el("span", { class: "ico", "aria-hidden": "true" }); s.innerHTML = ICON[kind] || ICON.card; return s; }; // 固定のSVGのみ
 const btn = (label, onclick, cls = "") => el("button", { class: "btn " + cls, type: "button", onclick }, label);
-const srcBadge = x => el("span", { class: "badge" }, x.出所 === "共有" ? "台帳" : "自分");
 const period = r => (r.開始日 || r.終了日) ? `${r.開始日 || ""}〜${r.終了日 || ""}` : "";
 
 /* 画面の移動（スマホの「戻る」に対応） */
@@ -331,7 +330,7 @@ function tabs(){
   $bar.replaceChildren(t("stores", "店"), t("campaigns", "期間限定"), t("methods", "払い方"), t("settings", "設定"));
 }
 function render(){
-  const views = { stores: vStores, campaigns: vCampaigns, store: vStore, storeEdit: vStoreEdit, methods: vMethods, method: vMethod, pair: vPair, rule: vRule, settings: vSettings };
+  const views = { stores: vStores, campaigns: vCampaigns, register: vRegister, store: vStore, storeEdit: vStoreEdit, methods: vMethods, method: vMethod, pair: vPair, rule: vRule, settings: vSettings };
   (views[state.v] || vStores)();
 }
 
@@ -371,6 +370,47 @@ function toggle(label, obj, key){
   return el("label", { class: "c" }, input, label);
 }
 
+/* ---- 調査の依頼：自分で足した払い方・店を、台帳に入れてもらう ----
+   依頼はGitHubのIssue（公開の掲示板）として出す。アプリからは何も送らず、内容を入れた作成ページを開くだけ */
+const REQUEST_REPO = "ttss5/kessai";
+const srcBadge = x => el("span", { class: "badge" }, x.出所 === "共有" ? "台帳" : x.依頼 ? "調査待ち" : "自分");
+const pendingItems = () => ({ 払い方: db.払い方.filter(m => m.出所 === "自分" && !m.依頼), 店: db.店.filter(s => s.出所 === "自分" && !s.依頼) });
+function requestUrl(p){
+  const fence = "`".repeat(3);
+  const body = "決済早見表アプリからの調査依頼です。下の払い方・店を公式ページで調べて、台帳（catalog.json）に同じ id で追加してください。\n\n" + fence + "json\n" +
+    JSON.stringify({ 払い方: p.払い方.map(m => ({ id: m.id, 名前: m.名前, 種類: m.種類 })), 店: p.店.map(s => ({ id: s.id, 店名: s.店名, 分類: s.分類 })) }, null, 1) + "\n" + fence + "\n";
+  return `https://github.com/${REQUEST_REPO}/issues/new?title=${encodeURIComponent("調査依頼 " + todayStr())}&body=${encodeURIComponent(body)}`;
+}
+function requestBox(){
+  const p = pendingItems(), n = p.払い方.length + p.店.length;
+  if (!n) return null;
+  return el("div", { class: "box" }, `まだ調査を依頼していないもの：${n}件`,
+    el("a", { class: "link", href: requestUrl(p), target: "_blank", rel: "noopener noreferrer",
+      onclick: () => { const t = todayStr(); [...p.払い方, ...p.店].forEach(x => x.依頼 = t); persist(); setTimeout(render, 300); } }, "調査を依頼する（GitHubが開きます）↗"),
+    el("div", { class: "note" }, "開いたページで緑の「Create」を押すと依頼が出ます。カード名・店名は公開されます。番号などは書かないでください。"));
+}
+function guessKind(name){
+  if (/チャージ|入金|プリペイド|アプリ/.test(name)) return "app";
+  if (/pay|ペイ|quicpay|スマホ|ウォレット|モバイル/i.test(name)) return "phone";
+  return "card";
+}
+function vRegister(){
+  const a = el("textarea", { class: "in", placeholder: "例：\n○○カード\n△△ペイ", maxlength: 2000 });
+  const b = el("textarea", { class: "in", placeholder: "例：\nローソン\nマツモトキヨシ", maxlength: 2000 });
+  const lines = t => [...new Set(t.value.split("\n").map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 50);
+  $app.replaceChildren(el("h2", null, "まとめて登録"),
+    el("p", { class: "note" }, "名前だけ、1行に1つずつ書いてください。還元率は書かなくてかまいません。登録のあと「調査を依頼する」を押すと、公式ページを調べて台帳に入ります。"),
+    el("label", { class: "f" }, "持っているカード・決済サービス", a), el("label", { class: "f" }, "よく行く店", b));
+  $bar.replaceChildren(btn("やめる", back), btn("登録する", () => {
+    const ms = lines(a), ss = lines(b);
+    if ([...ms, ...ss].some(looksLikeCardNumber)) return alert("カード番号のような数字が入っています。\n名前だけを書いてください。");
+    const hasM = new Set(db.払い方.map(m => m.名前)), hasS = new Set(db.店.map(s => s.店名));
+    ms.filter(n => !hasM.has(n)).forEach(n => db.払い方.push({ id: newId(), 出所: "自分", 名前: n, 種類: guessKind(n), 範囲: "どこでも", 基本還元: 0, 有効: true, メモ: "還元率は未調査", 依頼: "" }));
+    ss.filter(n => !hasS.has(n)).forEach(n => db.店.push({ id: newId(), 出所: "自分", 店名: n, 分類: "", メモ: "", 依頼: "" }));
+    persist(); back();
+  }, "main"));
+}
+
 /* ---- 店の一覧 ---- */
 function vStores(){
   const today = todayStr();
@@ -378,7 +418,7 @@ function vStores(){
     $app.replaceChildren(el("h2", null, "はじめに"),
       el("p", null, syncNote || "台帳を読みこんでいます…"),
       el("p", { class: "note" }, "台帳が空のときは、「払い方」で持っているカードを追加し、そのあと店を追加してください。"),
-      el("div", { class: "stack" }, btn("台帳をもう一度読みこむ", () => syncCatalog(true), "main")));
+      el("div", { class: "stack" }, btn("台帳をもう一度読みこむ", () => syncCatalog(true), "main"), btn("＋ カードや店をまとめて登録", () => go({ v: "register" }))));
     return tabs();
   }
   const cats = ["すべて", ...new Set(db.店.map(s => s.分類).filter(Boolean))];
@@ -402,7 +442,8 @@ function vStores(){
   }
   $app.replaceChildren(search,
     el("div", { class: "chips" }, cats.map(c => el("button", { class: "chip", type: "button", "aria-pressed": String(c === cat),
-      onclick: () => { cat = c; vStores(); } }, c))), grid,
+      onclick: () => { cat = c; vStores(); } }, c))), requestBox(), grid,
+    el("div", { class: "stack" }, btn("＋ カードや店をまとめて登録", () => go({ v: "register" }))),
     el("p", { class: "note" }, [db.台帳.更新日 && `台帳：${db.台帳.更新日} 更新`, /取得できません/.test(syncNote) && syncNote].filter(Boolean).join("／")));
   drawGrid(); tabs();
 }
@@ -495,7 +536,9 @@ function vMethods(){
       icon(m.種類), el("span", { class: "main" }, el("div", { class: "t" }, m.名前),
         el("div", { class: "s" }, `${KIND_NAME[m.種類]}／${m.範囲}${m.有効 ? "" : "／判定から外している"}`)),
       el("span", { class: "rate" }, m.範囲 === "どこでも" ? fmtRate(m.基本還元) : ""), srcBadge(m))),
-    el("button", { class: "row", type: "button", onclick: () => go({ v: "method", id: null }) }, el("span", { class: "main t" }, "＋ 払い方を追加（自分だけ）")));
+    el("button", { class: "row", type: "button", onclick: () => go({ v: "register" }) }, el("span", { class: "main t" }, "＋ まとめて登録（名前だけでOK・調査を依頼できる）")),
+    el("button", { class: "row", type: "button", onclick: () => go({ v: "method", id: null }) }, el("span", { class: "main t" }, "＋ 1件ずつ追加（還元率を自分で入れる）")),
+    requestBox());
   tabs();
 }
 function vMethod(){
