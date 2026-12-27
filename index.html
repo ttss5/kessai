@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <meta name="referrer" content="no-referrer">
-<!-- 通信できるのは「自分の置き場所にあるファイル」だけ。外部には何も送らない -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<!-- 通信できるのは「自分の置き場所にあるファイル」と、調査の依頼を出す先（GitHub）だけ -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; worker-src 'self'; manifest-src 'self'; connect-src 'self' https://api.github.com; form-action 'none'; base-uri 'none'">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#f4f2ee" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16181b" media="(prefers-color-scheme: dark)">
@@ -119,6 +119,7 @@ const SCOPES = ["どこでも", "ルールのある店だけ"];
 const LIMIT = { 払い方: 300, 店: 3000, ルール: 30000 };
 const str = (v, max) => (v == null ? "" : String(v)).slice(0, max);
 const pct = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
+const okToken = v => typeof v === "string" && /^(github_pat_|ghp_)[A-Za-z0-9_]{20,300}$/.test(v);
 const okId = v => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v);
 
 /* shared=true のときは台帳として読む（出所を「共有」に固定し、個人の項目は捨てる） */
@@ -145,7 +146,8 @@ function sanitize(raw, shared = false){
   const g = raw.設定 && typeof raw.設定 === "object" ? raw.設定 : {};
   return { 版: 3, 払い方, 店, ルール,
     台帳: { 更新日: isDate(t.更新日) ? t.更新日 : "", 取得: str(t.取得, 30), 普段: KINDS.includes(t.普段) ? t.普段 : "" },
-    設定: { 普段: [...KINDS, "none"].includes(g.普段) ? g.普段 : "" } };   // 普段：ふだんの払い方（空なら台帳のおすすめに従う）
+    設定: { 普段: [...KINDS, "none"].includes(g.普段) ? g.普段 : "",
+            依頼キー: okToken(g.依頼キー) ? g.依頼キー : "" } };          // 依頼キー：調査の依頼を出すための鍵（この端末の中だけ）   // 普段：ふだんの払い方（空なら台帳のおすすめに従う）
 }
 
 /* 台帳を取りこむ。共有分は台帳どおりに入れかえ、自分の状態（持っているか・登録済み・無視）と自分で足した分は残す */
@@ -301,7 +303,9 @@ async function syncCatalog(manual){
     const body = d => JSON.stringify([d.払い方, d.店, d.ルール]);
     const changed = body(next) !== body(db);
     if (EDITING.includes(state.v)) return;
+    const was = waiting();
     db = next; lastSync = Date.now(); syncNote = "最新の台帳を取りこみました";
+    if (was && !waiting()) requestNote = "";
     await persist();
     if (changed || manual) render();
   } catch (e) {
@@ -394,19 +398,40 @@ function toggle(label, obj, key){
 const REQUEST_REPO = "ttss5/kessai";
 const srcBadge = x => el("span", { class: "badge" }, x.出所 === "共有" ? "台帳" : x.依頼 ? "調査待ち" : "自分");
 const pendingItems = () => ({ 払い方: db.払い方.filter(m => m.出所 === "自分" && !m.依頼), 店: db.店.filter(s => s.出所 === "自分" && !s.依頼) });
-function requestUrl(p){
+function requestBody(p){
   const fence = "`".repeat(3);
-  const body = "決済早見表アプリからの調査依頼です。下の払い方・店を公式ページで調べて、台帳（catalog.json）に同じ id で追加してください。\n\n" + fence + "json\n" +
+  return "決済早見表アプリからの調査依頼です。下の払い方・店を公式ページで調べて、台帳（catalog.json）に同じ id で追加してください。\n\n" + fence + "json\n" +
     JSON.stringify({ 払い方: p.払い方.map(m => ({ id: m.id, 名前: m.名前, 種類: m.種類 })), 店: p.店.map(s => ({ id: s.id, 店名: s.店名, 分類: s.分類 })) }, null, 1) + "\n" + fence + "\n";
-  return `https://github.com/${REQUEST_REPO}/issues/new?title=${encodeURIComponent("調査依頼 " + todayStr())}&body=${encodeURIComponent(body)}`;
+}
+const requestTitle = () => "調査依頼 " + todayStr();
+const requestUrl = p => `https://github.com/${REQUEST_REPO}/issues/new?title=${encodeURIComponent(requestTitle())}&body=${encodeURIComponent(requestBody(p))}`;
+const markRequested = p => { const t = todayStr(); [...p.払い方, ...p.店].forEach(x => x.依頼 = t); persist(); };
+const waiting = () => db && [...db.払い方, ...db.店].some(x => x.出所 === "自分" && x.依頼);
+
+/* 依頼キーがあれば、画面を移らずにそのまま依頼を出す。成功すると数分で台帳に入る */
+let requestNote = "", requesting = false;
+async function sendRequest(){
+  const p = pendingItems();
+  if (!db.設定.依頼キー || requesting || !(p.払い方.length + p.店.length)) return false;
+  requesting = true; requestNote = "調査を依頼しています…"; render();
+  try {
+    const res = await fetch(`https://api.github.com/repos/${REQUEST_REPO}/issues`, { method: "POST",
+      headers: { "Authorization": "Bearer " + db.設定.依頼キー, "Accept": "application/vnd.github+json", "Content-Type": "application/json" },
+      body: JSON.stringify({ title: requestTitle(), body: requestBody(p) }) });
+    if (res.status !== 201) throw new Error(res.status === 401 ? "依頼キーが無効です（期限切れかもしれません）" : res.status === 403 || res.status === 404 ? "依頼キーに、この依頼を出す権限がありません" : "HTTP " + res.status);
+    markRequested(p); requestNote = "調査を依頼しました。数分で反映されます（この画面のままで自動で変わります）。";
+  } catch (e) { requestNote = "依頼を出せませんでした：" + e.message; }
+  requesting = false; render(); return true;
 }
 function requestBox(){
   const p = pendingItems(), n = p.払い方.length + p.店.length;
-  if (!n) return null;
+  if (!n) return (requestNote || waiting()) ? el("div", { class: "box" }, requestNote || "調査待ちのものがあります。反映されると自動で変わります。",
+    el("a", { class: "link", href: `https://github.com/${REQUEST_REPO}/issues`, target: "_blank", rel: "noopener noreferrer" }, "依頼の状況を見る ↗")) : null;
+  if (db.設定.依頼キー) return el("div", { class: "box" }, requestNote || `まだ調査を依頼していないもの：${n}件`,
+    el("div", { class: "stack" }, btn("調査を依頼する", sendRequest, "main")));
   return el("div", { class: "box" }, `まだ調査を依頼していないもの：${n}件`,
-    el("a", { class: "link", href: requestUrl(p), target: "_blank", rel: "noopener noreferrer",
-      onclick: () => { const t = todayStr(); [...p.払い方, ...p.店].forEach(x => x.依頼 = t); persist(); setTimeout(render, 300); } }, "調査を依頼する（GitHubが開きます）↗"),
-    el("div", { class: "note" }, "開いたページで緑の「Create」を押すと依頼が出ます。カード名・店名は公開されます。番号などは書かないでください。"));
+    el("a", { class: "link", href: requestUrl(p), target: "_blank", rel: "noopener noreferrer", onclick: () => { markRequested(p); setTimeout(render, 300); } }, "調査を依頼する（GitHubが開きます）↗"),
+    el("div", { class: "note" }, "設定で「依頼キー」を入れると、GitHubを開かずにこの画面だけで依頼できます。"));
 }
 function guessKind(name){
   if (/チャージ|入金|プリペイド|アプリ/.test(name)) return "app";
@@ -426,7 +451,7 @@ function vRegister(){
     const hasM = new Set(db.払い方.map(m => m.名前)), hasS = new Set(db.店.map(s => s.店名));
     ms.filter(n => !hasM.has(n)).forEach(n => db.払い方.push({ id: newId(), 出所: "自分", 名前: n, 種類: guessKind(n), 範囲: "どこでも", 基本還元: 0, 有効: true, メモ: "還元率は未調査", 依頼: "" }));
     ss.filter(n => !hasS.has(n)).forEach(n => db.店.push({ id: newId(), 出所: "自分", 店名: n, 分類: "", メモ: "", 依頼: "" }));
-    persist(); back();
+    persist(); back(); setTimeout(sendRequest, 400);
   }, "main"));
 }
 
@@ -547,7 +572,7 @@ function vStoreEdit(){
     btn("保存", () => {
       const o = f.read(); if (!o) return;
       if (cur) { Object.assign(cur, o); persist(); back(); }
-      else { const s = { id: newId(), 出所: "自分", ...o }; db.店.push(s); persist(); history.replaceState({ v: "store", id: s.id }, ""); state = history.state; render(); }
+      else { const s = { id: newId(), 出所: "自分", 依頼: "", ...o }; db.店.push(s); persist(); history.replaceState({ v: "store", id: s.id }, ""); state = history.state; render(); setTimeout(sendRequest, 400); }
     }, "main"));
 }
 
@@ -669,6 +694,14 @@ function vSettings(){
   kids.push(el("h3", null, "ふだんの払い方"), sel,
     el("p", { class: "note" }, "還元が同じ店では、ここで選んだ払い方を1位に出します。ほかの払い方のほうが得な店は「ふだんと違う」と出ます。"));
 
+  // 依頼キー（調査の依頼を、この画面だけで出すための鍵）
+  const tk = el("input", { class: "in", type: "password", placeholder: "github_pat_…", autocomplete: "off" });
+  kids.push(el("h3", null, "依頼キー：" + (db.設定.依頼キー ? "設定ずみ" : "なし")), tk, el("div", { class: "stack" },
+    btn("依頼キーを保存", () => { const v = tk.value.trim(); if (!okToken(v)) return alert("依頼キーの形が正しくありません（github_pat_ で始まる文字列）"); db.設定.依頼キー = v; persist(); vSettings(); }),
+    db.設定.依頼キー && btn("依頼キーを消す", () => { db.設定.依頼キー = ""; persist(); vSettings(); }, "danger")),
+    el("p", { class: "note" }, "保存すると、カードや店を足したときにGitHubを開かずに調査を依頼できます。鍵はこの端末の中だけに保存され、バックアップには入りません。必ず「このリポジトリのIssueだけ」に権限をしぼった鍵を使ってください。"),
+    el("a", { class: "link", href: "https://github.com/settings/personal-access-tokens/new", target: "_blank", rel: "noopener noreferrer" }, "鍵を作るページを開く ↗"));
+
   // 点検：見直しが必要な組み合わせ
   const todo = [];
   for (const s of db.店) for (const r of judge(db, s.id, today)) if (r.件数 && r.旗.length) todo.push({ s, r });
@@ -708,17 +741,19 @@ function vSettings(){
       if (j.enc) { if (!cryptoOK) throw new Error("暗号機能が使えません"); if (!bp.value) throw new Error("暗号化されています。上の欄に合言葉を入れてください"); raw = (await unseal(j, bp.value)).data; }
       const next = sanitize(raw);
       if (!confirm(`読みこむ内容：払い方${next.払い方.length}・店${next.店.length}・ルール${next.ルール.length}\n今のデータと置きかえます。よろしいですか？`)) return;
+      next.設定.依頼キー = db.設定.依頼キー;
       db = next; await persist(); alert("読みこみました"); vSettings(); syncCatalog(false);
     } catch (err) { alert("読みこめませんでした：" + err.message); }
   } });
   kids.push(el("h3", null, "バックアップ"), bp, file, el("div", { class: "stack" },
     btn("書き出す", async () => {
-      let out = { app: "kessai", 版: 3, enc: false, data: db };
+      const safe = { ...db, 設定: { ...db.設定, 依頼キー: "" } };            // 依頼キーは書き出さない
+      let out = { app: "kessai", 版: 3, enc: false, data: safe };
       if (bp.value) {
         if (!cryptoOK) return alert("暗号機能が使えません");
         if (bp.value.length < 8) return alert("合言葉は8文字以上にしてください");
         const salt = crypto.getRandomValues(new Uint8Array(16));
-        out = { app: "kessai", 版: 3, ...(await seal(db, await deriveKey(bp.value, salt, ITER), salt)) };
+        out = { app: "kessai", 版: 3, ...(await seal(safe, await deriveKey(bp.value, salt, ITER), salt)) };
       } else if (!confirm("暗号化せずに書き出します。よろしいですか？")) return;
       const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: "application/json" })), download: `kessai-${todayStr()}.json` });
       document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -726,11 +761,11 @@ function vSettings(){
     btn("読みこむ（置きかえ）", () => file.click()),
     btn("自分の状態をすべて消す", async () => {
       if (!confirm("登録済みの印・無視・自分で足した店や払い方やルールをすべて消し、台帳だけの状態に戻します。")) return;
-      db = sanitize({}); await persist(); await syncCatalog(true);
+      db = sanitize({ 設定: { 依頼キー: db.設定.依頼キー } }); await persist(); await syncCatalog(true);
     }, "danger")));
 
   kids.push(el("h3", null, "安全のための決まり"), el("p", { class: "note" },
-    "カード番号・有効期限・セキュリティコード・暗証番号・パスワードは、この表にも台帳にも入れないでください（番号らしい数字は保存を止めます）。この表が通信するのは、台帳の読みこみだけです。"));
+    "カード番号・有効期限・セキュリティコード・暗証番号・パスワードは、この表にも台帳にも入れないでください（番号らしい数字は保存を止めます）。この表が通信するのは、台帳の読みこみと、調査の依頼（店名・カード名だけ）を出すときだけです。"));
   $app.replaceChildren(...kids); tabs();
 }
 
@@ -766,6 +801,9 @@ function vLock(box){
 if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost"))
   navigator.serviceWorker.register("sw.js").catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* 調査待ちのものがある間は、1分ごとに台帳を見にいく（反映されたら画面が自動で変わる） */
+setInterval(() => { if (!document.hidden && waiting()) syncCatalog(false); }, 60 * 1000);
 
 /* 画面にもどったとき：ロックがオンなら5分で自動ロック。10分以上たっていたら台帳を取り直す */
 let hiddenAt = 0;

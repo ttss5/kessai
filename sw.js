@@ -1,6 +1,6 @@
 // オフライン用。アプリのファイルだけを端末に保存する（利用者のデータにはさわらない）
 // index.html を更新したら、下の番号を1つ上げると確実に入れかわる
-const CACHE = "kessai-app-5";
+const CACHE = "kessai-app-6";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(
