@@ -85,10 +85,15 @@ textarea.in{min-height:88px;resize:vertical}
 .bar{position:fixed;left:0;right:0;bottom:0;z-index:10;display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));
   background:var(--bg);border-top:1px solid var(--line)}
 .btn{flex:1;min-height:56px;border-radius:var(--radius);border:2px solid var(--line);background:var(--surface);font-size:17px;font-weight:600;padding:0 10px}
+.bar .btn{white-space:nowrap;font-size:16px;padding:0 4px}
 .btn.main,.btn[aria-current="page"]{background:var(--text);color:var(--bg);border-color:var(--text)}
 .btn.danger{color:#b3261e;border-color:currentColor;background:transparent}
 @media (prefers-color-scheme: dark){.btn.danger{color:#f2b8b5}}
 .empty{color:var(--sub);text-align:center;padding:30px 0}
+.sec{grid-column:1/-1;margin:10px 0 0;font-size:15px;font-weight:700;color:var(--sub)}
+.tile .nm{display:flex;gap:8px;align-items:flex-start}
+.ico.shop{width:24px;height:24px;margin-top:2px;color:var(--k,var(--sub))}
+h2 .ico.shop{width:26px;height:26px;vertical-align:-4px;display:inline-flex;color:var(--sub)}
 </style>
 </head>
 <body>
@@ -116,7 +121,8 @@ const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
    ============================================================ */
 const KINDS = ["card", "phone", "app"];
 const SCOPES = ["どこでも", "ルールのある店だけ"];
-const LIMIT = { 払い方: 300, 店: 3000, ルール: 30000 };
+const LIMIT = { 払い方: 300, 店: 3000, ルール: 30000, ポイント: 100 };
+const yen = v => { const n = Math.floor(Number(v)); return Number.isFinite(n) && n > 0 && n <= 100000000 ? n : 0; };
 const str = (v, max) => (v == null ? "" : String(v)).slice(0, max);
 const pct = v => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : 0; };
 const okToken = v => typeof v === "string" && /^(github_pat_|ghp_)[A-Za-z0-9_]{20,300}$/.test(v);
@@ -131,23 +137,32 @@ function sanitize(raw, shared = false){
   const fresh = id => okId(id) && !seen.has(id) && (seen.add(id), true);
   const 払い方 = arr("払い方").filter(o => o && fresh(o.id)).map(o => ({
     id: o.id, 出所: src(o), 名前: str(o.名前, 80) || "（無題）", 種類: KINDS.includes(o.種類) ? o.種類 : "card",
-    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
+    範囲: SCOPES.includes(o.範囲) ? o.範囲 : "どこでも", 基本還元: pct(o.基本還元), ポイントid: okId(o.ポイントid) ? o.ポイントid : "", 有効: shared ? true : o.有効 !== false, メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const 店 = arr("店").filter(o => o && fresh(o.id)).map(o => ({
-    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", 分類: str(o.分類, 30), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
+    id: o.id, 出所: src(o), 店名: str(o.店名, 80) || "（無題）", よみ: str(o.よみ, 80), 分類: str(o.分類, 30), メモ: str(o.メモ, 500), 依頼: !shared && o.出所 !== "共有" && isDate(o.依頼) ? o.依頼 : "" }));
   const mIds = new Set(払い方.map(m => m.id)), sIds = new Set(店.map(s => s.id));
   const ルール = arr("ルール").filter(o => o && fresh(o.id) && sIds.has(o.店id) && mIds.has(o.払い方id)).map(o => ({
     id: o.id, 出所: src(o), 店id: o.店id, 払い方id: o.払い方id, 名前: str(o.名前, 60),
     使えない: o.使えない === true, 加算: o.加算 === true, 還元率: pct(o.還元率),
+    最低金額: yen(o.最低金額), 上限円: yen(o.上限円), 円還元: o.円還元 === true,
     要登録: o.要登録 === true, 登録済み: !shared && o.登録済み === true, 無視: !shared && o.無視 === true, 記載なし: o.記載なし === true,
     条件: str(o.条件, 1000), 注意: str(o.注意, 1000),
     開始日: isDate(o.開始日) ? o.開始日 : "", 終了日: isDate(o.終了日) ? o.終了日 : "",
     確認日: isDate(o.確認日) ? o.確認日 : "", 公式URL: safeUrl(str(o.公式URL, 500)) }));
   const t = raw.台帳 && typeof raw.台帳 === "object" ? raw.台帳 : {};
   const g = raw.設定 && typeof raw.設定 === "object" ? raw.設定 : {};
-  return { 版: 3, 払い方, 店, ルール,
+  const pSeen = new Set();
+  const ポイント = arr("ポイント").filter(o => o && okId(o.id) && !pSeen.has(o.id) && (pSeen.add(o.id), true)).map(o => ({
+    id: o.id, 名前: str(o.名前, 40) || "ポイント", 価値: Number(o.価値) > 0 && Number(o.価値) <= 100 ? Math.round(Number(o.価値) * 100) / 100 : 1, メモ: str(o.メモ, 300) }));
+  const worth = {};
+  if (g.ポイント価値 && typeof g.ポイント価値 === "object") for (const p of ポイント) { const v = Number(g.ポイント価値[p.id]); if (v > 0 && v <= 100) worth[p.id] = Math.round(v * 100) / 100; }
+  return { 版: 3, 払い方, 店, ルール, ポイント,
     台帳: { 更新日: isDate(t.更新日) ? t.更新日 : "", 取得: str(t.取得, 30), 普段: KINDS.includes(t.普段) ? t.普段 : "" },
     設定: { 普段: [...KINDS, "none"].includes(g.普段) ? g.普段 : "",
-            依頼キー: okToken(g.依頼キー) ? g.依頼キー : "" } };          // 依頼キー：調査の依頼を出すための鍵（この端末の中だけ）   // 普段：ふだんの払い方（空なら台帳のおすすめに従う）
+            依頼キー: okToken(g.依頼キー) ? g.依頼キー : "",
+            お気に入り: Array.isArray(g.お気に入り) ? [...new Set(g.お気に入り.filter(okId))].slice(0, 1000) : [],   // 店のid
+            ポイント価値: worth,                                                                              // 自分にとっての1ポイントの円
+            分類: str(g.分類, 30) } };                                                                        // 最後に開いていた絞りこみ          // 依頼キー：調査の依頼を出すための鍵（この端末の中だけ）   // 普段：ふだんの払い方（空なら台帳のおすすめに従う）
 }
 
 /* 台帳を取りこむ。共有分は台帳どおりに入れかえ、自分の状態（持っているか・登録済み・無視）と自分で足した分は残す */
@@ -160,7 +175,7 @@ function mergeCatalog(db, cat){
     払い方: [...cat.払い方.map(m => ({ ...m, 出所: "共有", 有効: oldM.has(m.id) ? oldM.get(m.id).有効 : true })), ...own("払い方")],
     店: [...cat.店.map(s => ({ ...s, 出所: "共有" })), ...own("店")],
     ルール: [...cat.ルール.map(r => { const o = oldR.get(r.id); return { ...r, 出所: "共有", 登録済み: !!(o && o.登録済み), 無視: !!(o && o.無視) }; }), ...own("ルール")],
-    台帳: db.台帳, 設定: db.設定 });
+    ポイント: cat.ポイント, 台帳: db.台帳, 設定: db.設定 });
 }
 
 /* カード番号らしき数字（13〜19けたでチェックディジットが合う）を見つける */
@@ -182,38 +197,58 @@ function looksLikeCardNumber(text){
         ・要登録で未登録のルールは数えない（「登録すれば◯%」として知らせる）
         ・同じ率なら「ふだんの払い方」（カード本体／スマホ／アプリ入金）を上にする
         ・「記載なし」のルールは、公式に書かれていないので確実な低い率が入っている。その旨を知らせる
+        ・金額が分かれば、「◯円以上で対象」「◯円分まで」を計算に入れ、戻ってくる円で比べる
+        ・ポイントで戻る分は、自分にとっての1ポイントの価値で数え直す
       返り値：{ 払い方, 使える, 率, 見込み率, 適用:[ルール], 旗:[{種,文}], 理由 } を得な順に
    ============================================================ */
 const STALE_DAYS = 30, SOON_DAYS = 14;
-function judge(db, storeId, today = todayStr()){
+/* 1ポイントの価値：台帳は「1ポイント＝◯円」と仮定して還元率を書いている。自分の使い道での価値に直す倍率 */
+function pointScale(db, m){
+  const p = db.ポイント.find(x => x.id === m.ポイントid); if (!p) return 1;
+  const mine = db.設定.ポイント価値[p.id];
+  return mine ? mine / p.価値 : 1;
+}
+/* amount（円）を渡すと、最低金額・上限をふまえて「実際に戻る率と円」で比べる。0なら率だけで比べる */
+function judge(db, storeId, today = todayStr(), amount = 0){
   const out = db.払い方.filter(m => m.有効).map((m, order) => {
     const all = db.ルール.filter(r => r.店id === storeId && r.払い方id === m.id && !r.無視);
-    const anywhere = m.範囲 === "どこでも";
-    const res = { 払い方: m, 使える: true, 率: 0, 見込み率: null, 適用: [], 旗: [], 理由: "", 件数: all.length, order };
+    const anywhere = m.範囲 === "どこでも", scale = pointScale(db, m);
+    const res = { 払い方: m, 使える: true, 率: 0, 円: null, 見込み率: null, 適用: [], 旗: [], 理由: "", 件数: all.length, order };
     const flag = (種, 文) => res.旗.push({ 種, 文 });
+    const base = pct(m.基本還元 * scale);
+    const done = () => { if (amount && res.使える) res.円 = Math.floor(amount * res.率 / 100); return res; };
     if (!all.length) {
-      if (anywhere) { res.率 = m.基本還元; res.理由 = "ルールなし→基本還元で計算"; flag("ルールなし", "ルール未入力"); }
+      if (anywhere) { res.率 = base; res.理由 = "ルールなし→基本還元で計算"; flag("ルールなし", "ルール未入力"); }
       else { res.使える = false; res.理由 = "この店のルールなし"; }
-      return res;
+      return done();
     }
     const live = all.filter(r => (!r.開始日 || r.開始日 <= today) && (!r.終了日 || r.終了日 >= today));
     if (live.some(r => r.使えない)) { res.使える = false; res.理由 = "この店では使えない"; return res; }
+    const worth = r => {                                   // このルールで戻る率（上限があり金額が分かれば、上限で頭打ち）
+      const rate = r.還元率 * (r.円還元 ? 1 : scale);
+      return amount && r.上限円 ? Math.min(rate, r.上限円 / amount * 100) : rate;
+    };
+    const short = live.filter(r => amount && r.最低金額 && amount < r.最低金額);
     const calc = assumeRegistered => {
-      const ok = live.filter(r => !r.要登録 || r.登録済み || assumeRegistered);
-      const main = ok.filter(r => !r.加算).sort((a, b) => b.還元率 - a.還元率)[0];
+      const ok = live.filter(r => (!r.要登録 || r.登録済み || assumeRegistered) && !short.includes(r));
+      const main = ok.filter(r => !r.加算).sort((a, b) => worth(b) - worth(a))[0];
       const adds = ok.filter(r => r.加算);
       if (!main && !anywhere) return null;
-      return { 率: pct((main ? main.還元率 : m.基本還元) + adds.reduce((s, r) => s + r.還元率, 0)), 適用: [main, ...adds].filter(Boolean), 基本: !main };
+      return { 率: pct((main ? worth(main) : base) + adds.reduce((s, r) => s + worth(r), 0)), 適用: [main, ...adds].filter(Boolean), 基本: !main };
     };
     const now = calc(false), full = calc(true);
-    if (!now) { res.使える = false; res.理由 = live.length ? "未登録" : "有効なルールなし"; }
+    if (!now) { res.使える = false; res.理由 = live.length ? (short.length === live.length ? "金額が足りない" : "未登録") : "有効なルールなし"; }
     else { res.率 = now.率; res.適用 = now.適用; if (now.基本) res.理由 = "基本還元で計算"; }
     if (full && (!now || full.率 > now.率)) { res.見込み率 = full.率; flag("未登録", `未登録：登録すれば${fmtRate(full.率)}`); }
+    for (const r of short) flag("金額不足", `あと${(r.最低金額 - amount).toLocaleString()}円で「${r.名前 || "ルール"}」の対象`);
     for (const r of res.適用) {
-      if (r.記載なし) flag("記載なし", `公式に記載なし：確実な率で計算（${r.名前 || "ルール"}）`);
+      const nm = r.名前 || "ルール";
+      if (r.記載なし) flag("記載なし", `公式に記載なし：確実な率で計算（${nm}）`);
+      if (r.最低金額 && !amount) flag("金額条件", `${r.最低金額.toLocaleString()}円以上の支払いが対象（${nm}）`);
+      if (r.上限円) flag("上限", amount && r.還元率 * (r.円還元 ? 1 : scale) * amount / 100 > r.上限円 ? `上限に達します：${r.上限円.toLocaleString()}円分まで（${nm}）` : `上限あり：${r.上限円.toLocaleString()}円分まで（${nm}）`);
       if (!r.確認日 || daysBetween(r.確認日, today) >= STALE_DAYS)
-        flag("要確認", r.確認日 ? `要確認：確認から${daysBetween(r.確認日, today)}日（${r.名前 || "ルール"}）` : "要確認：確認日なし");
-      if (r.終了日 && daysBetween(today, r.終了日) <= SOON_DAYS) flag("まもなく終了", `まもなく終了：${r.終了日}まで（${r.名前 || "ルール"}）`);
+        flag("要確認", r.確認日 ? `要確認：確認から${daysBetween(r.確認日, today)}日（${nm}）` : "要確認：確認日なし");
+      if (r.終了日 && daysBetween(today, r.終了日) <= SOON_DAYS) flag("まもなく終了", `まもなく終了：${r.終了日}まで（${nm}）`);
     }
     if (!live.length) {
       const ended = all.filter(r => r.終了日 && r.終了日 < today).sort((a, b) => b.終了日.localeCompare(a.終了日))[0];
@@ -221,7 +256,7 @@ function judge(db, storeId, today = todayStr()){
       if (ended) flag("期限切れ", `期限切れ：${ended.終了日}で終了（${ended.名前 || "ルール"}）`);
       if (next) flag("開始前", `開始前：${next.開始日}から（${next.名前 || "ルール"}）`);
     }
-    return res;
+    return done();
   });
   const pot = r => r.見込み率 == null ? r.率 : r.見込み率;        // 同じ率なら、登録すれば伸びるほうを上に
   const usual = usualKind(db), fav = r => r.払い方.種類 === usual ? 1 : 0;
@@ -239,6 +274,7 @@ function compareKinds(res){
   const hi = c.率 > p.率 ? c : p, lo = hi === c ? p : c, name = { card: "カード本体", phone: "スマホ" };
   return { 得: hi.払い方.種類, 文: `${name[hi.払い方.種類]}のほうが得：${name[hi.払い方.種類]} ${fmtRate(hi.率)} ／ ${name[lo.払い方.種類]} ${fmtRate(lo.率)}（差 ${pct(hi.率 - lo.率)}%）。${hi === c ? tail : ""}` };
 }
+const fmtRes = r => r.円 != null ? `約${r.円.toLocaleString()}円（${fmtRate(r.率)}）` : fmtRate(r.率);
 function fmtRate(n){ return "約" + (Math.round(n * 100) / 100) + "%"; }
 
 /* ============================================================
@@ -300,7 +336,7 @@ async function syncCatalog(manual){
     if (!j || j.app !== "kessai-catalog") throw new Error("台帳の形式がちがいます");
     const next = mergeCatalog(db, sanitize(j, true));
     next.台帳 = { 更新日: isDate(j.更新日) ? j.更新日 : "", 取得: new Date().toISOString(), 普段: KINDS.includes(j.普段) ? j.普段 : "" };
-    const body = d => JSON.stringify([d.払い方, d.店, d.ルール]);
+    const body = d => JSON.stringify([d.払い方, d.店, d.ルール, d.ポイント]);
     const changed = body(next) !== body(db);
     if (EDITING.includes(state.v)) return;
     const was = waiting();
@@ -338,6 +374,8 @@ function el(tag, attrs, ...kids){
   kids.flat(Infinity).forEach(c => c != null && c !== false && c !== "" && e.append(c.nodeType ? c : document.createTextNode(String(c))));
   return e;
 }
+/* 画面に並べる。null や false（「出さない」の意味）は取りのぞく */
+const show = (box, ...kids) => box.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""));
 const icon = kind => { const s = el("span", { class: "ico", "aria-hidden": "true" }); s.innerHTML = ICON[kind] || ICON.card; return s; }; // 固定のSVGのみ
 const btn = (label, onclick, cls = "") => el("button", { class: "btn " + cls, type: "button", onclick }, label);
 const period = r => (r.開始日 || r.終了日) ? `${r.開始日 || ""}〜${r.終了日 || ""}` : "";
@@ -350,7 +388,7 @@ window.addEventListener("popstate", e => { state = e.state || { v: "stores" }; i
 function tabs(){
   const t = (v, label) => el("button", { class: "btn", type: "button", "aria-current": state.v === v ? "page" : null,
     onclick: () => { if (state.v !== v) { history.replaceState({ v }, ""); state = { v }; render(); window.scrollTo(0, 0); } } }, label);
-  $bar.replaceChildren(t("stores", "店"), t("campaigns", "期間限定"), t("methods", "払い方"), t("settings", "設定"));
+  show($bar, t("stores", "店"), t("campaigns", "期間限定"), t("methods", "払い方"), t("settings", "設定"));
 }
 function render(){
   const views = { stores: vStores, campaigns: vCampaigns, register: vRegister, store: vStore, storeEdit: vStoreEdit, methods: vMethods, method: vMethod, pair: vPair, rule: vRule, settings: vSettings };
@@ -368,6 +406,7 @@ function makeForm(spec, values){
     }
     if (f.type === "select") input = el("select", { class: "in" }, f.options.map(([v, t]) => el("option", { value: v }, t)));
     else if (f.type === "area") input = el("textarea", { class: "in", maxlength: f.max || 1000 });
+    else if (f.type === "int") input = el("input", { class: "in", type: "number", inputmode: "numeric", min: "0", step: "1" });
     else input = el("input", { class: "in", type: f.type || "text", maxlength: f.max || 200, required: f.required, placeholder: f.ph,
       step: f.type === "number" ? "0.01" : null, min: f.type === "number" ? "0" : null, max: f.type === "number" ? "100" : null,
       inputmode: f.type === "number" ? "decimal" : null, list: f.list });
@@ -442,10 +481,10 @@ function vRegister(){
   const a = el("textarea", { class: "in", placeholder: "例：\n○○カード\n△△ペイ", maxlength: 2000 });
   const b = el("textarea", { class: "in", placeholder: "例：\nローソン\nマツモトキヨシ", maxlength: 2000 });
   const lines = t => [...new Set(t.value.split("\n").map(x => x.trim().slice(0, 80)).filter(Boolean))].slice(0, 50);
-  $app.replaceChildren(el("h2", null, "まとめて登録"),
+  show($app, el("h2", null, "まとめて登録"),
     el("p", { class: "note" }, "名前だけ、1行に1つずつ書いてください。還元率は書かなくてかまいません。登録のあと「調査を依頼する」を押すと、公式ページを調べて台帳に入ります。"),
     el("label", { class: "f" }, "持っているカード・決済サービス", a), el("label", { class: "f" }, "よく行く店", b));
-  $bar.replaceChildren(btn("やめる", back), btn("登録する", () => {
+  show($bar, btn("やめる", back), btn("登録する", () => {
     const ms = lines(a), ss = lines(b);
     if ([...ms, ...ss].some(looksLikeCardNumber)) return alert("カード番号のような数字が入っています。\n名前だけを書いてください。");
     const hasM = new Set(db.払い方.map(m => m.名前)), hasS = new Set(db.店.map(s => s.店名));
@@ -455,39 +494,83 @@ function vRegister(){
   }, "main"));
 }
 
+/* ---- 店のならび：よみがな順（あ〜ん）、お気に入りは上、分類の絵 ---- */
+const SHOP_ICON = {
+  conv:  '<path d="M4 9.5 5.5 5h13L20 9.5M4 9.5V19h16V9.5M4 9.5c0 1.4 1.2 2.5 2.7 2.5s2.6-1.1 2.6-2.5c0 1.4 1.2 2.5 2.7 2.5s2.7-1.1 2.7-2.5c0 1.4 1.1 2.5 2.6 2.5S20 10.900 20 9.500M10 19v-4h4v4"/>',
+  cafe:  '<path d="M5 9h11v5a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4V9Zm11 1h1.500a2.500 2.500 0 0 1 0 5H16M8 3.500v2M11.500 3.500v2M4 21h13"/>',
+  food:  '<path d="M7 3v8M4.500 3v4.500a2.500 2.500 0 0 0 5 0V3M7 11v10M16.500 3c-1.700 1.200-2.500 3.300-2.500 6v3h3v9"/>',
+  cart:  '<path d="M3 4h2.500l2.200 10.500h9.800L19.500 7H6.500M9 19.500a1 1 0 1 0 0-.010M16.500 19.500a1 1 0 1 0 0-.010"/>',
+  basket:'<path d="M3.500 10h17l-1.700 9H5.200L3.500 10Zm4.500 0 3-5.500M16 10l-3-5.500M9.500 13.500v2.500M14.500 13.500v2.500"/>',
+  drug:  '<path d="M9.500 4h5v5.500H20v5h-5.500V20h-5v-5.500H4v-5h5.500V4Z"/>',
+  other: '<path d="M12 21s6.500-5.800 6.500-11a6.500 6.500 0 0 0-13 0c0 5.200 6.500 11 6.500 11Zm0-8.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5Z"/>'
+};
+function shopKind(c){
+  c = c || "";
+  return /コンビニ/.test(c) ? "conv" : /カフェ|喫茶/.test(c) ? "cafe" : /飲食|レストラン|グルメ|ファスト|外食/.test(c) ? "food"
+    : /通販|ネット|オンライン|EC/i.test(c) ? "cart" : /スーパー|食品/.test(c) ? "basket" : /ドラッグ|薬/.test(c) ? "drug" : "other";
+}
+function shopIcon(s){
+  const e = el("span", { class: "ico shop", "aria-hidden": "true" });
+  e.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">${SHOP_ICON[shopKind(s.分類)]}</svg>`;  // 固定のSVGのみ
+  return e;
+}
+const kana = t => String(t || "").normalize("NFKC").replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));  // カタカナ→ひらがな
+const yomi = s => kana(s.よみ || s.店名);
+const ROWS = [["あ", "あ"], ["か", "か"], ["さ", "さ"], ["た", "た"], ["な", "な"], ["は", "は"], ["ま", "ま"], ["や", "や"], ["ら", "ら"], ["わ", "わ"]];
+function kanaRow(s){
+  const c = yomi(s).replace(/^[ぁぃぅぇぉゃゅょっ]/, m => String.fromCharCode(m.charCodeAt(0) + 1)).normalize("NFD")[0] || "";   // 濁点を外して先頭の字
+  if (c < "ぁ" || c > "ん") return "ほか";
+  let row = "あ"; for (const [name, first] of ROWS) if (c >= first) row = name;
+  return row;
+}
+const isFav = s => db.設定.お気に入り.includes(s.id);
+const FAV = "★ お気に入り";
+
 /* ---- 店の一覧 ---- */
 function vStores(){
   const today = todayStr();
   if (!db.店.length && !db.払い方.length) {
-    $app.replaceChildren(el("h2", null, "はじめに"),
+    show($app, el("h2", null, "はじめに"),
       el("p", null, syncNote || "台帳を読みこんでいます…"),
       el("p", { class: "note" }, "台帳が空のときは、「払い方」で持っているカードを追加し、そのあと店を追加してください。"),
       el("div", { class: "stack" }, btn("台帳をもう一度読みこむ", () => syncCatalog(true), "main"), btn("＋ カードや店をまとめて登録", () => go({ v: "register" }))));
     return tabs();
   }
-  const cats = ["すべて", ...new Set(db.店.map(s => s.分類).filter(Boolean))];
-  if (!cats.includes(cat)) cat = "すべて";
+  const cats = [FAV, "すべて", ...new Set(db.店.map(s => s.分類).filter(Boolean))];
+  cat = cats.includes(db.設定.分類) ? db.設定.分類 : "すべて";
   const search = el("input", { class: "search", type: "search", placeholder: "店名でさがす", value: query,
     oninput: e => { query = e.target.value; drawGrid(); } });
   const grid = el("div", { class: "grid" });
+  const tile = s => {
+    const res = judge(db, s.id, today), top = res.find(r => r.使える);
+    const warn = (top && top.旗.find(f => !["ルールなし", "金額条件", "上限"].includes(f.種)))
+      || (res.some(r => r.見込み率 != null && (!top || r.見込み率 > top.率)) ? { 種: "未登録" } : null);
+    const usual = usualKind(db), other = top && usual && top.払い方.種類 !== usual && res.some(r => r.使える && r.払い方.種類 === usual);
+    return el("button", { class: `tile ${top ? "k-" + top.払い方.種類 : ""} ${warn ? "warn" : ""}`, type: "button", onclick: () => go({ v: "store", id: s.id }) },
+      el("span", { class: "nm" }, shopIcon(s), el("span", null, (isFav(s) ? "★ " : "") + s.店名)),
+      el("span", { class: "mt" }, top ? [icon(top.払い方.種類), KIND_NAME[top.払い方.種類] + " " + fmtRate(top.率)] : "払い方なし",
+        other ? el("span", { class: "badge" }, "ふだんと違う") : warn ? el("span", { class: "badge" }, warn.種) : null));
+  };
+  const head = t => el("div", { class: "sec" }, t);
   function drawGrid(){
-    const q = query.trim().toLowerCase();
-    const list = db.店.filter(s => (cat === "すべて" || s.分類 === cat) && (!q || s.店名.toLowerCase().includes(q)))
-      .sort((a, b) => a.店名.localeCompare(b.店名, "ja"));
-    grid.replaceChildren(...list.map(s => {
-      const res = judge(db, s.id, today), top = res.find(r => r.使える);
-      const warn = (top && top.旗.find(f => f.種 !== "ルールなし"))
-        || (res.some(r => r.見込み率 != null && (!top || r.見込み率 > top.率)) ? { 種: "未登録" } : null);
-      const usual = usualKind(db), other = top && usual && top.払い方.種類 !== usual && res.some(r => r.使える && r.払い方.種類 === usual);
-      return el("button", { class: `tile ${top ? "k-" + top.払い方.種類 : ""} ${warn ? "warn" : ""}`, type: "button", onclick: () => go({ v: "store", id: s.id }) },
-        el("span", { class: "nm" }, s.店名),
-        el("span", { class: "mt" }, top ? [icon(top.払い方.種類), KIND_NAME[top.払い方.種類] + " " + fmtRate(top.率)] : "払い方なし",
-          other ? el("span", { class: "badge" }, "ふだんと違う") : warn ? el("span", { class: "badge" }, warn.種) : null));
-    }), el("button", { class: "tile add", type: "button", onclick: () => go({ v: "storeEdit", id: null }) }, "＋ 店を追加"));
+    const q = kana(query.trim().toLowerCase());
+    const hit = s => !q || kana(s.店名.toLowerCase()).includes(q) || yomi(s).includes(q);
+    const list = db.店.filter(s => (cat === "すべて" || (cat === FAV ? isFav(s) : s.分類 === cat)) && hit(s))
+      .sort((a, b) => yomi(a).localeCompare(yomi(b), "ja") || a.店名.localeCompare(b.店名, "ja"));
+    const out = [];
+    if (cat === "すべて" && !q) {                                   // お気に入りを上に、そのあと あ〜ん の行ごと
+      const favs = list.filter(isFav);
+      if (favs.length) out.push(head(FAV), ...favs.map(tile));
+      let row = "";
+      for (const s of list) { const r = kanaRow(s); if (r !== row) { row = r; out.push(head(r)); } out.push(tile(s)); }
+    } else out.push(...list.map(tile));
+    if (cat === FAV && !list.length) out.push(el("p", { class: "note sec" }, "お気に入りはまだありません。店を開いて「☆ お気に入りに入れる」を押すと、ここに並びます。"));
+    out.push(el("button", { class: "tile add", type: "button", onclick: () => go({ v: "storeEdit", id: null }) }, "＋ 店を追加"));
+    grid.replaceChildren(...out);
   }
-  $app.replaceChildren(search,
+  show($app, search,
     el("div", { class: "chips" }, cats.map(c => el("button", { class: "chip", type: "button", "aria-pressed": String(c === cat),
-      onclick: () => { cat = c; vStores(); } }, c))), requestBox(), grid,
+      onclick: () => { db.設定.分類 = c; persist(); vStores(); } }, c))), requestBox(), grid,
     el("div", { class: "stack" }, btn("＋ カードや店をまとめて登録", () => go({ v: "register" }))),
     el("p", { class: "note" }, [db.台帳.更新日 && `台帳：${db.台帳.更新日} 更新`, /取得できません/.test(syncNote) && syncNote].filter(Boolean).join("／")));
   drawGrid(); tabs();
@@ -508,7 +591,7 @@ function vCampaigns(){
       el("span", { class: "rate" }, (r.加算 ? "＋" : "") + fmtRate(r.還元率).slice(1)));
   };
   const left = r => { const n = daysBetween(today, r.終了日); return n === 0 ? "今日まで" : `あと${n}日`; };
-  $app.replaceChildren(el("div", null, el("h2", null, "期間限定"),
+  show($app, el("div", null, el("h2", null, "期間限定"),
     el("h3", null, `開催中（${nowOn.length}件）`), nowOn.length ? nowOn.map(r => row(r, left(r))) : el("p", { class: "note" }, "終了日のあるルールは今ありません。"),
     el("h3", null, `これから（${coming.length}件）`), coming.length ? coming.map(r => row(r, `${daysBetween(today, r.開始日)}日後から`)) : el("p", { class: "note" }, "これから始まるものは、台帳にまだありません。"),
     el("p", { class: "note" }, db.台帳.更新日 ? `台帳：${db.台帳.更新日} 更新` : "")));
@@ -519,51 +602,67 @@ function vCampaigns(){
 function ruleFacts(r){
   return el("dl", null,
     r.記載なし && [el("dt", null, "確かさ"), el("dd", null, "公式ページに記載なし。確実に言える低いほうの率を入れています。")],
+    (r.最低金額 || r.上限円) && [el("dt", null, "金額の条件"), el("dd", null, [r.最低金額 && `${r.最低金額.toLocaleString()}円以上の支払いが対象`, r.上限円 && `戻るのは${r.上限円.toLocaleString()}円分まで`].filter(Boolean).join("／"))],
     r.条件 && [el("dt", null, "条件"), el("dd", null, r.条件)], r.注意 && [el("dt", null, "注意"), el("dd", null, r.注意)],
     period(r) && [el("dt", null, "期間"), el("dd", null, period(r))],
     [el("dt", null, "確認日"), el("dd", null, r.確認日 || "未入力")]);
 }
 const ruleLink = r => r.公式URL ? el("a", { class: "link", href: r.公式URL, target: "_blank", rel: "noopener noreferrer" }, "公式ページを開く ↗") : null;
 
-/* ---- 店の詳細：全部の払い方を得な順に ---- */
+/* ---- 店の詳細：全部の払い方を得な順に。金額を入れると円で比べる ---- */
+let storeAmount = { id: "", v: 0 };
 function vStore(){
   const s = db.店.find(x => x.id === state.id); if (!s) return back();
-  const res = judge(db, s.id), top = res.find(r => r.使える);
+  if (storeAmount.id !== s.id) storeAmount = { id: s.id, v: 0 };
   const openPair = r => go({ v: "pair", 店id: s.id, 払い方id: r.払い方.id });
-  const better = res.filter(r => r !== top && r.見込み率 != null && (!top || r.見込み率 > top.率));
-  const kids = [el("h2", null, s.店名, s.分類 ? `（${s.分類}）` : "")];
-  if (top) {
-    kids.push(el("button", { class: `hero k-${top.払い方.種類}`, type: "button", onclick: () => openPair(top) },
-      el("div", { class: "lbl" }, icon(top.払い方.種類), KIND_NAME[top.払い方.種類]),
-      el("div", { class: "how" }, top.払い方.名前),
-      el("div", { class: "rate" }, "還元 " + fmtRate(top.率))));
-    const cmp = compareKinds(res);
-    if (cmp) kids.push(el("div", { class: "box" }, cmp.文));
-    top.旗.filter(f => f.種 !== "ルールなし" && f.種 !== "記載なし").forEach(f => kids.push(el("div", { class: "box" }, f.文)));
-    better.forEach(b => kids.push(el("div", { class: "box" }, `登録すると「${b.払い方.名前}」が${fmtRate(b.見込み率)}になります`)));
-    top.適用.forEach(r => kids.push(
-      el("h3", null, `${r.名前 || "ルール"}（${r.加算 ? "＋" : ""}${fmtRate(r.還元率).slice(1)}）`), ruleFacts(r), ruleLink(r)));
-  } else kids.push(el("p", { class: "empty" }, "使える払い方がありません。下の行を押してルールを入れてください。"));
-  kids.push(el("h3", null, "ほかの払い方（押すとルールを見る・足す）"));
-  res.filter(r => r !== top).forEach(r => kids.push(
-    el("button", { class: `row k-${r.払い方.種類} ${r.使える ? "" : "off"}`, type: "button", onclick: () => openPair(r) },
-      icon(r.払い方.種類),
-      el("span", { class: "main" }, el("div", { class: "t" }, r.払い方.名前),
-        el("div", { class: "s" }, [r.理由, ...r.旗.map(f => f.文), ...r.適用.map(x => x.注意)].filter(Boolean).join("／"))),
-      el("span", { class: "rate" }, r.使える ? fmtRate(r.率) : "×"))));
-  if (s.メモ) kids.push(el("h3", null, "メモ"), el("p", null, s.メモ));
-  $app.replaceChildren(...kids);
-  $bar.replaceChildren(btn("← 戻る", back), s.出所 === "自分" && btn("店を編集", () => go({ v: "storeEdit", id: s.id })));
+  const body = el("div");
+  const amt = el("input", { class: "in", type: "number", inputmode: "numeric", min: "0", step: "1", placeholder: "金額（円）を入れると、戻ってくる円で比べます",
+    value: storeAmount.v || "", oninput: () => { storeAmount.v = yen(amt.value); draw(); } });
+  const star = btn("", () => {
+    const f = db.設定.お気に入り; if (isFav(s)) f.splice(f.indexOf(s.id), 1); else f.push(s.id);
+    persist(); paintStar();
+  });
+  const paintStar = () => { star.textContent = isFav(s) ? "★ お気に入り（押すと外す）" : "☆ お気に入りに入れる"; };
+  paintStar();
+  function draw(){
+    const res = judge(db, s.id, todayStr(), storeAmount.v), top = res.find(r => r.使える);
+    const better = res.filter(r => r !== top && r.見込み率 != null && (!top || r.見込み率 > top.率));
+    const kids = [];
+    if (top) {
+      kids.push(el("button", { class: `hero k-${top.払い方.種類}`, type: "button", onclick: () => openPair(top) },
+        el("div", { class: "lbl" }, icon(top.払い方.種類), KIND_NAME[top.払い方.種類]),
+        el("div", { class: "how" }, top.払い方.名前),
+        el("div", { class: "rate" }, "還元 " + fmtRes(top))));
+      const cmp = compareKinds(res);
+      if (cmp) kids.push(el("div", { class: "box" }, cmp.文));
+      top.旗.filter(f => f.種 !== "ルールなし" && f.種 !== "記載なし").forEach(f => kids.push(el("div", { class: "box" }, f.文)));
+      better.forEach(b => kids.push(el("div", { class: "box" }, `登録すると「${b.払い方.名前}」が${fmtRate(b.見込み率)}になります`)));
+      top.適用.forEach(r => kids.push(
+        el("h3", null, `${r.名前 || "ルール"}（${r.加算 ? "＋" : ""}${fmtRate(r.還元率).slice(1)}）`), ruleFacts(r), ruleLink(r)));
+    } else kids.push(el("p", { class: "empty" }, "使える払い方がありません。下の行を押してルールを入れてください。"));
+    kids.push(el("h3", null, "ほかの払い方（押すとルールを見る・足す）"));
+    res.filter(r => r !== top).forEach(r => kids.push(
+      el("button", { class: `row k-${r.払い方.種類} ${r.使える ? "" : "off"}`, type: "button", onclick: () => openPair(r) },
+        icon(r.払い方.種類),
+        el("span", { class: "main" }, el("div", { class: "t" }, r.払い方.名前),
+          el("div", { class: "s" }, [r.理由, ...r.旗.map(f => f.文), ...r.適用.map(x => x.注意)].filter(Boolean).join("／"))),
+        el("span", { class: "rate" }, r.使える ? fmtRes(r) : "×"))));
+    body.replaceChildren(...kids);
+  }
+  show($app, el("h2", null, shopIcon(s), " ", s.店名, s.分類 ? `（${s.分類}）` : ""), amt, body,
+    el("div", { class: "stack" }, star), s.メモ ? el("h3", null, "メモ") : null, s.メモ ? el("p", null, s.メモ) : null);
+  draw();
+  show($bar, btn("← 戻る", back), s.出所 === "自分" && btn("店を編集", () => go({ v: "storeEdit", id: s.id })));
 }
 
 /* ---- 店の追加・編集（自分で足した店だけ） ---- */
 function vStoreEdit(){
   const cur = db.店.find(x => x.id === state.id);
   const cats = el("datalist", { id: "cats" }, [...new Set(["コンビニ", "飲食", "カフェ", "ネット通販", ...db.店.map(s => s.分類)])].filter(Boolean).map(c => el("option", { value: c })));
-  const f = makeForm([{ k: "店名", label: "店名", required: true, max: 80 }, { k: "分類", label: "分類", list: "cats", max: 30 }, { k: "メモ", label: "メモ", type: "area", max: 500 }],
-    cur || { 店名: "", 分類: "", メモ: "" });
-  $app.replaceChildren(el("h2", null, cur ? "店を編集" : "店を追加（自分だけ）"), f.node, cats);
-  $bar.replaceChildren(btn("やめる", back),
+  const f = makeForm([{ k: "店名", label: "店名", required: true, max: 80 }, { k: "よみ", label: "よみがな（ひらがな。ならび順に使う）", max: 80 }, { k: "分類", label: "分類", list: "cats", max: 30 }, { k: "メモ", label: "メモ", type: "area", max: 500 }],
+    cur || { 店名: "", よみ: "", 分類: "", メモ: "" });
+  show($app, el("h2", null, cur ? "店を編集" : "店を追加（自分だけ）"), f.node, cats);
+  show($bar, btn("やめる", back),
     cur && btn("削除", () => {
       const n = db.ルール.filter(r => r.店id === cur.id).length;
       if (!confirm(`「${cur.店名}」と、そのルール${n}件を削除しますか？`)) return;
@@ -578,7 +677,7 @@ function vStoreEdit(){
 
 /* ---- 払い方（持っているカード・サービス） ---- */
 function vMethods(){
-  $app.replaceChildren(el("h2", null, "払い方"),
+  show($app, el("h2", null, "払い方"),
     el("p", { class: "note" }, "持っていない・使わないものは、開いて「判定に使う」を外してください。"),
     ...db.払い方.map(m => el("button", { class: `row k-${m.種類} ${m.有効 ? "" : "off"}`, type: "button", onclick: () => go({ v: "method", id: m.id }) },
       icon(m.種類), el("span", { class: "main" }, el("div", { class: "t" }, m.名前),
@@ -592,11 +691,11 @@ function vMethods(){
 function vMethod(){
   const cur = db.払い方.find(x => x.id === state.id);
   if (cur && cur.出所 === "共有") {                         // 台帳の払い方：変えられるのは「使うかどうか」だけ
-    $app.replaceChildren(el("h2", null, cur.名前), el("p", { class: "note" }, "台帳の払い方です。内容は台帳の更新で変わります。"),
+    show($app, el("h2", null, cur.名前), el("p", { class: "note" }, "台帳の払い方です。内容は台帳の更新で変わります。"),
       el("dl", null, el("dt", null, "種類"), el("dd", null, KIND_NAME[cur.種類]), el("dt", null, "使える範囲"), el("dd", null, cur.範囲),
         el("dt", null, "基本還元"), el("dd", null, fmtRate(cur.基本還元)), cur.メモ && [el("dt", null, "メモ"), el("dd", null, cur.メモ)]),
       toggle("判定に使う（持っている）", cur, "有効"));
-    return $bar.replaceChildren(btn("← 戻る", back));
+    return show($bar, btn("← 戻る", back));
   }
   const f = makeForm([
     { k: "名前", label: "名前（カード番号は書かない）", required: true, max: 80, ph: "例：○○カード（カード本体）" },
@@ -606,8 +705,8 @@ function vMethod(){
     { k: "有効", label: "判定に使う", type: "check" },
     { k: "メモ", label: "メモ", type: "area", max: 500 }],
     cur || { 名前: "", 種類: "card", 範囲: "どこでも", 基本還元: 0.5, 有効: true, メモ: "" });
-  $app.replaceChildren(el("h2", null, cur ? "払い方を編集" : "払い方を追加（自分だけ）"), f.node);
-  $bar.replaceChildren(btn("やめる", back),
+  show($app, el("h2", null, cur ? "払い方を編集" : "払い方を追加（自分だけ）"), f.node);
+  show($bar, btn("やめる", back),
     cur && btn("削除", () => {
       const n = db.ルール.filter(r => r.払い方id === cur.id).length;
       if (!confirm(`「${cur.名前}」と、そのルール${n}件を削除しますか？`)) return;
@@ -626,7 +725,7 @@ function vPair(){
   if (!s || !m) return back();
   const today = todayStr(), rules = db.ルール.filter(r => r.店id === s.id && r.払い方id === m.id);
   const status = r => r.無視 ? "無視中" : r.終了日 && r.終了日 < today ? "終了" : r.開始日 && r.開始日 > today ? "開始前" : r.要登録 && !r.登録済み ? "未登録" : "有効";
-  $app.replaceChildren(el("h2", null, "ルール"), el("p", { class: "note" }, `${s.店名} × ${m.名前}`),
+  show($app, el("h2", null, "ルール"), el("p", { class: "note" }, `${s.店名} × ${m.名前}`),
     rules.length ? null : el("p", { class: "empty" }, "まだルールがありません"),
     ...rules.map(r => el("button", { class: `row ${status(r) === "有効" ? "" : "off"}`, type: "button", onclick: () => go({ v: "rule", id: r.id }) },
       el("span", { class: "main" }, el("div", { class: "t" }, r.名前 || "ルール"),
@@ -634,7 +733,7 @@ function vPair(){
       el("span", { class: "rate" }, r.使えない ? "×" : (r.加算 ? "＋" : "") + fmtRate(r.還元率).slice(1)), srcBadge(r))),
     el("button", { class: "row", type: "button", onclick: () => go({ v: "rule", id: null, 店id: s.id, 払い方id: m.id }) },
       el("span", { class: "main t" }, "＋ 自分のルールを追加")));
-  $bar.replaceChildren(btn("← 戻る", back));
+  show($bar, btn("← 戻る", back));
 }
 
 /* ---- ルール1件 ---- */
@@ -643,34 +742,36 @@ function vRule(){
   const s = db.店.find(x => x.id === (cur ? cur.店id : state.店id)), m = db.払い方.find(x => x.id === (cur ? cur.払い方id : state.払い方id));
   if (!s || !m) return back();
   if (cur && cur.出所 === "共有") {                         // 台帳のルール：変えられるのは自分の状態だけ
-    $app.replaceChildren(el("h2", null, cur.名前 || "ルール"), el("p", { class: "note" }, `${s.店名} × ${m.名前}（台帳のルール）`),
+    show($app, el("h2", null, cur.名前 || "ルール"), el("p", { class: "note" }, `${s.店名} × ${m.名前}（台帳のルール）`),
       el("div", { class: "box" }, cur.使えない ? "この店では使えない" : `${cur.加算 ? "上乗せ ＋" : "還元 "}${fmtRate(cur.還元率).slice(1)}`),
       cur.要登録 ? toggle("登録を済ませた（事前の登録が必要なルール）", cur, "登録済み") : null,
       toggle("このルールを無視する（自分には当てはまらない）", cur, "無視"),
       ruleFacts(cur), ruleLink(cur),
       el("p", { class: "note" }, "内容がちがうときは、無視にして「自分のルール」を足せます。台帳そのものは次の更新で直ります。"));
-    return $bar.replaceChildren(btn("← 戻る", back));
+    return show($bar, btn("← 戻る", back));
   }
   const f = makeForm([
     { k: "名前", label: "ルールの名前", max: 60, ph: "例：年末キャンペーン" },
     { k: "使えない", label: "この店では使えない・使わない", type: "check" },
     { k: "還元率", label: "還元率（%）", type: "number" },
     { k: "加算", label: "ほかのルールに上乗せする（キャンペーンの加算分）", type: "check" },
+    { k: "最低金額", label: "◯円以上の支払いが対象（なければ空）", type: "int" },
+    { k: "上限円", label: "戻るのは◯円分まで（なければ空）", type: "int" },
     { k: "要登録", label: "事前の登録が必要", type: "check" },
     { k: "登録済み", label: "登録を済ませた", type: "check" },
     { k: "条件", label: "条件", type: "area" }, { k: "注意", label: "注意（対象外の払い方など）", type: "area" },
     { k: "開始日", label: "開始日（なければ空）", type: "date" }, { k: "終了日", label: "終了日（なければ空）", type: "date" },
     { k: "確認日", label: "確認日", type: "date" }, { k: "公式URL", label: "公式URL", type: "url", max: 500, ph: "https://" }],
-    cur || { 名前: "", 使えない: false, 還元率: m.基本還元, 加算: false, 要登録: false, 登録済み: false, 条件: "", 注意: "", 開始日: "", 終了日: "", 確認日: todayStr(), 公式URL: "" });
-  $app.replaceChildren(el("h2", null, cur ? "自分のルールを編集" : "自分のルールを追加"), el("p", { class: "note" }, `${s.店名} × ${m.名前}`), f.node);
-  $bar.replaceChildren(btn("やめる", back),
+    cur ? { ...cur, 最低金額: cur.最低金額 || "", 上限円: cur.上限円 || "" } : { 名前: "", 使えない: false, 還元率: m.基本還元, 最低金額: "", 上限円: "", 加算: false, 要登録: false, 登録済み: false, 条件: "", 注意: "", 開始日: "", 終了日: "", 確認日: todayStr(), 公式URL: "" });
+  show($app, el("h2", null, cur ? "自分のルールを編集" : "自分のルールを追加"), el("p", { class: "note" }, `${s.店名} × ${m.名前}`), f.node);
+  show($bar, btn("やめる", back),
     cur && btn("削除", () => { if (confirm("このルールを削除しますか？")) { db.ルール = db.ルール.filter(r => r !== cur); persist(); back(); } }, "danger"),
     btn("保存", () => {
       const o = f.read(); if (!o) return;
       if (o.公式URL && !safeUrl(o.公式URL)) return alert("URLは http:// か https:// で始めてください");
       if (o.開始日 && o.終了日 && o.開始日 > o.終了日) return alert("終了日が開始日より前になっています");
-      o.還元率 = pct(o.還元率);
-      if (cur) Object.assign(cur, o); else db.ルール.push({ id: newId(), 出所: "自分", 無視: false, 店id: s.id, 払い方id: m.id, ...o });
+      o.還元率 = pct(o.還元率); o.最低金額 = yen(o.最低金額); o.上限円 = yen(o.上限円);
+      if (cur) Object.assign(cur, o); else db.ルール.push({ id: newId(), 出所: "自分", 無視: false, 記載なし: false, 円還元: false, 店id: s.id, 払い方id: m.id, ...o });
       persist(); back();
     }, "main"));
 }
@@ -694,6 +795,17 @@ function vSettings(){
   kids.push(el("h3", null, "ふだんの払い方"), sel,
     el("p", { class: "note" }, "還元が同じ店では、ここで選んだ払い方を1位に出します。ほかの払い方のほうが得な店は「ふだんと違う」と出ます。"));
 
+  // ポイントの価値
+  if (db.ポイント.length) {
+    kids.push(el("h3", null, "1ポイントを何円として数えるか"));
+    db.ポイント.forEach(p => {
+      const inp = el("input", { class: "in", type: "number", inputmode: "decimal", min: "0", max: "100", step: "0.010", placeholder: String(p.価値),
+        value: db.設定.ポイント価値[p.id] || "", onchange: () => { const v = Number(inp.value); if (v > 0 && v <= 100) db.設定.ポイント価値[p.id] = Math.round(v * 100) / 100; else { delete db.設定.ポイント価値[p.id]; inp.value = ""; } persist(); } });
+      kids.push(el("label", { class: "f" }, `${p.名前}（台帳の計算は 1ポイント＝${p.価値}円）`, inp), p.メモ ? el("p", { class: "note" }, p.メモ) : null);
+    });
+    kids.push(el("p", { class: "note" }, "空のままなら台帳と同じ価値で計算します。自分の使い道に合わせて入れると、すべての店の還元率がその価値で数え直されます。"));
+  }
+
   // 依頼キー（調査の依頼を、この画面だけで出すための鍵）
   const tk = el("input", { class: "in", type: "password", placeholder: "github_pat_…", autocomplete: "off" });
   kids.push(el("h3", null, "依頼キー：" + (db.設定.依頼キー ? "設定ずみ" : "なし")), tk, el("div", { class: "stack" },
@@ -704,7 +816,7 @@ function vSettings(){
 
   // 点検：見直しが必要な組み合わせ
   const todo = [];
-  for (const s of db.店) for (const r of judge(db, s.id, today)) if (r.件数 && r.旗.length) todo.push({ s, r });
+  for (const s of db.店) for (const r of judge(db, s.id, today)) if (r.件数 && r.旗.some(f => !["金額条件", "上限"].includes(f.種))) todo.push({ s, r });
   kids.push(el("h3", null, `点検（${todo.length}件）`));
   if (!todo.length) kids.push(el("p", { class: "note" }, "見直しが必要なルールはありません。"));
   todo.forEach(({ s, r }) => kids.push(el("button", { class: "row", type: "button", onclick: () => go({ v: "pair", 店id: s.id, 払い方id: r.払い方.id }) },
@@ -766,7 +878,7 @@ function vSettings(){
 
   kids.push(el("h3", null, "安全のための決まり"), el("p", { class: "note" },
     "カード番号・有効期限・セキュリティコード・暗証番号・パスワードは、この表にも台帳にも入れないでください（番号らしい数字は保存を止めます）。この表が通信するのは、台帳の読みこみと、調査の依頼（店名・カード名だけ）を出すときだけです。"));
-  $app.replaceChildren(...kids); tabs();
+  show($app, ...kids); tabs();
 }
 
 /* ---- ロック画面 ---- */
@@ -779,8 +891,8 @@ function vLock(box){
     catch (e) { msg.textContent = e.message; p.value = ""; }
   };
   p.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
-  $app.replaceChildren(el("h2", null, "ロック中"), p, msg);
-  $bar.replaceChildren(
+  show($app, el("h2", null, "ロック中"), p, msg);
+  show($bar, 
     btn("消してやり直す", () => { if (confirm("合言葉を忘れた場合の最後の手段です。\n端末の中の自分の状態をすべて消します。よろしいですか？") && confirm("本当に消しますか？")) { localStorage.removeItem(KEY); location.reload(); } }, "danger"),
     btn("開く", open, "main"));
   p.focus();
